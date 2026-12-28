@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch server/index.ts",
+    "dev": "bun --hot --no-clear-screen server/index.ts",
     "start": "NODE_ENV=production bun server/index.ts",
     "build": "bun --bun vite build",
     "textures": "bun scripts/textures.ts",

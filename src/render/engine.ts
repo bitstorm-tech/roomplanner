@@ -103,6 +103,8 @@ export class Engine {
   private generation = 0;
   private lastStatus = '';
   private disposed = false;
+  /** WebGPU ist eingerichtet. */
+  ready = false;
 
   static supported = () => 'gpu' in navigator;
 
@@ -150,6 +152,7 @@ export class Engine {
     this.controls = new ViewControls(this.camera, canvas);
     this.worker.onmessage = (e) => { this.skyJobs.get(e.data.id)?.(e.data); this.skyJobs.delete(e.data.id); };
     this.picking(canvas);
+    this.ready = true;
     void this.loop();
   }
 
@@ -244,11 +247,12 @@ export class Engine {
     return this.enqueue(async () => {
       if (gen !== this.generation) return;
       const before = this.project;
-      const geometry = !before || JSON.stringify(before.rooms) !== JSON.stringify(p.rooms);
+      const geometry = !before || !this.built || JSON.stringify(before.rooms) !== JSON.stringify(p.rooms);
+      // Erst bauen, dann übernehmen: Scheitert der Aufbau, bleibt der vorige Stand gültig.
+      const next = geometry ? await buildScene(p) : null;
       this.project = p;
       this.controls.setProject(p);
-      if (geometry) {
-        const next = await buildScene(p);
+      if (next) {
         // Der Path-Tracer liest die alte Geometrie eventuell noch ein.
         await this.settle();
         this.built?.dispose();

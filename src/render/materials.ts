@@ -13,6 +13,9 @@ function load(file: string, srgb: boolean): Promise<THREE.Texture> {
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.anisotropy = 16;
       return t;
+    }, () => {
+      sources.delete(file);
+      throw new Error('Die Oberflächentexturen fehlen. Einmal "bun run textures" ausführen und den Server neu starten.');
     });
     sources.set(file, p);
   }
@@ -27,6 +30,7 @@ export function surfaceMaterial(f: Finish): Promise<THREE.MeshPhysicalMaterial> 
   let p = cache.get(key);
   if (!p) {
     p = build(f);
+    p.catch(() => cache.delete(key));
     cache.set(key, p);
   }
   return p;

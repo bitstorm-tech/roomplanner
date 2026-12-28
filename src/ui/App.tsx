@@ -41,7 +41,7 @@ export function App() {
       void ready.current!.then(async (en) => {
         await en.setProject(s.project);
         if (first && s.project.rooms.length) { framed.current = s.project.id; en.setPose(resolveView(s.project, { view: 'room', aspect: en.aspect })); }
-      }).catch(() => {});
+      }).catch((err) => { if (engine.current?.ready) setError({ text: err instanceof Error ? err.message : String(err) }); });
     };
     const link = connect({
       project: apply,

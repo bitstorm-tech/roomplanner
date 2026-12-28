@@ -5,18 +5,27 @@ import { CommandError, execute, type CommandCall, type ExecuteResult } from '../
 
 const HISTORY = 200;
 
+interface State {
+  project: Project;
+  undo: Project[];
+  redo: Project[];
+  writing: Promise<void>;
+}
+
 /** Hält das geöffnete Projekt, speichert es als JSON-Datei und führt den Verlauf. */
 export class Store {
-  project!: Project;
-  private undoStack: Project[] = [];
-  private redoStack: Project[] = [];
   private listeners = new Set<(p: Project) => void>();
-  private writing: Promise<void> = Promise.resolve();
-
+  private state: State;
   private dir: string;
 
-  constructor(dir: string) {
+  /** previous: Vorgänger beim Austausch des Codes im laufenden Betrieb, dessen Stand weitergilt. */
+  constructor(dir: string, previous?: Store) {
     this.dir = dir;
+    this.state = previous?.state ?? { project: emptyProject('leer', ''), undo: [], redo: [], writing: Promise.resolve() };
+  }
+
+  get project() {
+    return this.state.project;
   }
 
   async init() {
@@ -31,7 +40,7 @@ export class Store {
   }
 
   get history() {
-    return { canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0 };
+    return { canUndo: this.state.undo.length > 0, canRedo: this.state.redo.length > 0 };
   }
 
   private file(id: string) {
@@ -40,22 +49,22 @@ export class Store {
   }
 
   private async commit(p: Project) {
-    this.project = p;
+    this.state.project = p;
     const file = this.file(p.id), body = JSON.stringify(p, null, 2);
     // Schreibvorgänge der Reihe nach, jeweils über eine Zwischendatei.
-    this.writing = this.writing.catch(() => {}).then(async () => {
+    this.state.writing = this.state.writing.catch(() => {}).then(async () => {
       await fs.writeFile(`${file}.tmp`, body);
       await fs.rename(`${file}.tmp`, file);
     });
     for (const fn of this.listeners) fn(p);
-    await this.writing;
+    await this.state.writing;
   }
 
   async run(calls: CommandCall[]): Promise<ExecuteResult> {
     const before = this.project, r = execute(before, calls);
-    this.undoStack.push(before);
-    if (this.undoStack.length > HISTORY) this.undoStack.shift();
-    this.redoStack = [];
+    this.state.undo.push(before);
+    if (this.state.undo.length > HISTORY) this.state.undo.shift();
+    this.state.redo = [];
     await this.commit(r.project);
     return r;
   }
@@ -66,8 +75,8 @@ export class Store {
     to.push(this.project);
     await this.commit({ ...p, revision: this.project.revision + 1 });
   }
-  undo = () => this.travel(this.undoStack, this.redoStack, 'Es gibt nichts rückgängig zu machen.');
-  redo = () => this.travel(this.redoStack, this.undoStack, 'Es gibt nichts zu wiederholen.');
+  undo = () => this.travel(this.state.undo, this.state.redo, 'Es gibt nichts rückgängig zu machen.');
+  redo = () => this.travel(this.state.redo, this.state.undo, 'Es gibt nichts zu wiederholen.');
 
   async list(): Promise<{ id: string; name: string; rooms: number; modified: string }[]> {
     const files = (await fs.readdir(this.dir)).filter((f) => f.endsWith('.json'));
@@ -85,8 +94,8 @@ export class Store {
     const base = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'projekt';
     let id = base;
     for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
-    this.undoStack = [];
-    this.redoStack = [];
+    this.state.undo = [];
+    this.state.redo = [];
     await this.commit(emptyProject(id, name));
   }
 
@@ -97,9 +106,9 @@ export class Store {
     } catch {
       throw new CommandError('project_not_found', `Projekt "${id}" gibt es nicht.`, `Vorhanden: ${(await this.list()).map((p) => p.id).join(', ')}`);
     }
-    this.undoStack = [];
-    this.redoStack = [];
-    this.project = JSON.parse(body);
+    this.state.undo = [];
+    this.state.redo = [];
+    this.state.project = JSON.parse(body);
     for (const fn of this.listeners) fn(this.project);
   }
 }

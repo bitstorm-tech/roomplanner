@@ -21,7 +21,7 @@ bun run textures
 bun run dev
 ```
 
-Danach <http://localhost:4400> öffnen. Für den Betrieb ohne Entwicklungsmodus erst `bun run build`, dann `bun start`.
+Danach <http://localhost:4400> öffnen. Geänderter Code wird im laufenden Betrieb ausgetauscht: Der Server startet nicht neu, Projektstand, Verlauf und offene Fenster bleiben erhalten. Nur nach Änderungen an Abhängigkeiten ist ein Neustart nötig. Für den Betrieb ohne Entwicklungsmodus erst `bun run build`, dann `bun start`.
 
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |

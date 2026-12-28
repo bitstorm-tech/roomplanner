@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import type { ViteDevServer } from 'vite';
 import { streamSSE } from 'hono/streaming';
 import { CommandError, parseArgs } from '../shared/commands.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
@@ -17,9 +18,16 @@ const port = Number(process.env.PORT ?? 4400);
 const production = process.env.NODE_ENV === 'production';
 const url = `http://localhost:${port}`;
 
-const store = new Store(process.env.DATA_DIR ?? path.join(root, 'data'));
-await store.init();
-const clients = new Clients(url);
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
+/**
+ * Überdauert den Austausch des Codes: Mit "bun --hot" läuft diese Datei nach jeder Änderung erneut,
+ * der Prozess bleibt aber bestehen. Projektstand, Verlauf, Browserfenster und Port gehen so nicht verloren.
+ */
+const kept = ((globalThis as { raumplaner?: object }).raumplaner ??= {}) as { store?: Store; clients?: Clients; server?: http.Server; vite?: ViteDevServer; handle?: Handler };
+
+const store = new Store(process.env.DATA_DIR ?? path.join(root, 'data'), kept.store);
+if (!kept.store) await store.init();
+const clients = new Clients(url, kept.clients);
 const tools = createTools(store, clients);
 const snapshot = () => ({ project: store.project, history: store.history });
 store.onChange(() => clients.broadcast('project', snapshot()));
@@ -102,19 +110,18 @@ function allowed(req: http.IncomingMessage): boolean {
   return host(`http://${req.headers.host}`) && (!req.headers.origin || host(req.headers.origin));
 }
 
-const server = http.createServer();
-let front: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+const server = kept.server ?? http.createServer((req, res) => kept.handle!(req, res));
+let front: Handler;
 if (production) {
   app.use('/*', serveStatic({ root: path.relative(process.cwd(), path.join(root, 'dist')) || 'dist' }));
   front = getRequestListener(app.fetch);
 } else {
-  const { createServer } = await import('vite');
-  const vite = await createServer({ root, server: { middlewareMode: true, ws: { server } }, appType: 'spa' });
+  const vite = (kept.vite ??= await (await import('vite')).createServer({ root, server: { middlewareMode: true, ws: { server } }, appType: 'spa' }));
   front = (req, res) => vite.middlewares(req, res);
 }
 const api = getRequestListener(app.fetch);
 
-server.on('request', (req, res) => {
+const handle: Handler = (req, res) => {
   if (!allowed(req)) {
     res.writeHead(403).end('Nur lokal erreichbar');
     return;
@@ -123,5 +130,10 @@ server.on('request', (req, res) => {
   if (p === '/mcp') handleMcp(tools, req, res).catch((e) => { console.error(e); if (!res.headersSent) res.writeHead(500).end(); });
   else if (p.startsWith('/api/') || p === '/llms.txt') void api(req, res);
   else front(req, res);
-});
-server.listen(port, '127.0.0.1', () => console.log(`Raumplaner läuft auf ${url}\nMCP-Endpunkt: ${url}/mcp`));
+};
+
+// Erst hier umschalten: Scheitert der neue Code vorher, antwortet weiter der alte.
+const first = !kept.server;
+Object.assign(kept, { store, clients, server, handle });
+if (first) server.listen(port, '127.0.0.1', () => console.log(`Raumplaner läuft auf ${url}\nMCP-Endpunkt: ${url}/mcp`));
+else console.log('Server-Code ausgetauscht, ohne Neustart');

@@ -20,13 +20,16 @@ interface Client {
 
 /** Verbundene Browserfenster: Live-Aktualisierung und Render-Aufträge. */
 export class Clients {
-  private clients = new Map<string, Client>();
-  private jobs = new Map<string, { resolve: (b: Buffer) => void; reject: (e: Error) => void; client: string }>();
+  private clients: Map<string, Client>;
+  private jobs: Map<string, { resolve: (b: Buffer) => void; reject: (e: Error) => void; client: string }>;
 
   private url: string;
 
-  constructor(url: string) {
+  /** previous: Vorgänger beim Austausch des Codes im laufenden Betrieb; Verbindungen und Aufträge bleiben bestehen. */
+  constructor(url: string, previous?: Clients) {
     this.url = url;
+    this.clients = previous?.clients ?? new Map();
+    this.jobs = previous?.jobs ?? new Map();
   }
 
   add(send: Client['send']) {
