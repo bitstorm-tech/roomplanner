@@ -1,0 +1,636 @@
+import { z } from 'zod';
+import type { Finish, Opening, Project, Room, Vec2, Wall } from './model.ts';
+import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
+import {
+  add, bounds, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
+} from './geometry.ts';
+
+export class CommandError extends Error {
+  code: string;
+  hint?: string;
+  constructor(code: string, message: string, hint?: string) {
+    super(message);
+    this.code = code;
+    this.hint = hint;
+  }
+}
+
+// ---------- Bausteine der Eingabeschemata ----------
+const meters = (min: number, max: number, text: string) => z.number().min(min).max(max).describe(`${text} In Metern.`);
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Farbe als Hexwert wie "#f1efea" angeben').describe('Farbe als Hexwert, z. B. "#f1efea".');
+const id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/, 'Nur Kleinbuchstaben, Ziffern, - und _').describe('Eigene ID vergeben, um in derselben batch-Liste darauf verweisen zu können.');
+const vec2 = z.tuple([z.number().min(-500).max(500), z.number().min(-500).max(500)]);
+const roomRef = z.string().describe('Raum-ID, z. B. "wohnzimmer".');
+const wallRef = z.string().describe('Wand-ID, z. B. "wohnzimmer.w1".');
+const openingRef = z.string().describe('ID der Öffnung, z. B. "wohnzimmer.window1".');
+const finish = z.strictObject({
+  material: z.string().describe('Material-ID aus list_materials.'),
+  color: color.optional(),
+  rotation: z.number().min(-360).max(360).optional().describe('Drehung des Musters in Grad, z. B. Verlegerichtung der Dielen.'),
+});
+const thickness = meters(0.03, 1, 'Wanddicke.');
+const slope = z.strictObject({
+  wall: z.string().describe('Wand, an der die Dachschräge beginnt. Als Wand-ID oder kurz "w1".'),
+  kneeHeight: meters(0, 6, 'Höhe, in der die Schräge an dieser Wand beginnt (Kniestock).'),
+  angle: z.number().min(5).max(85).describe('Neigung gegen die Waagerechte in Grad.'),
+});
+const skirting = z.strictObject({ height: meters(0.02, 0.3, 'Höhe der Sockelleiste.'), color }).nullable().describe('Sockelleiste oder null für keine.');
+
+const walk = z
+  .array(
+    z.strictObject({
+      length: meters(0.05, 100, 'Gemessene Länge der Wand innen.'),
+      turn: z.number().min(-175).max(175).default(90).describe('Drehung an der Ecke am Ende dieser Wand: 90 = nach rechts (normale Zimmerecke), -90 = nach links (vorspringende Ecke).'),
+    }),
+  )
+  .min(2)
+  .max(100);
+
+const openingShared = {
+  offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen.').optional(),
+  offsetRight: meters(0, 100, 'Alternativ: Abstand der rechten Kante vom rechten Wandende, von innen gesehen.').optional(),
+  align: z.enum(['left', 'center', 'right']).optional().describe('Alternativ zu offset: Öffnung an der Wand ausrichten.'),
+  width: meters(0.2, 20, 'Breite der Maueröffnung einschließlich Rahmen.').optional(),
+  height: meters(0.2, 10, 'Höhe der Maueröffnung einschließlich Rahmen.').optional(),
+  sill: meters(0, 8, 'Brüstungshöhe: Unterkante der Öffnung über dem Boden. 0 bei Türen und bodentiefen Fenstern.').optional(),
+  style: z.enum(['flush', 'panel', 'glass']).optional().describe('Türblatt: glatt, Kassette oder Glasausschnitt.'),
+  leaves: z.int().min(1).max(6).optional().describe('Zahl der Flügel. Tür: 1 oder 2, Fenster: 1 bis 6.'),
+  hinge: z.enum(['left', 'right']).optional().describe('Seite der Bänder, von innen gesehen.'),
+  swing: z.enum(['in', 'out']).optional().describe('Tür öffnet in den Raum (in) oder aus ihm heraus (out).'),
+  open: z.number().min(0).max(120).optional().describe('Öffnungswinkel der Tür in Grad, 0 = geschlossen.'),
+  color: color.optional().describe('Farbe des Türblatts.'),
+  frameColor: color.optional().describe('Farbe von Zarge oder Fensterrahmen.'),
+};
+
+// ---------- Hilfen ----------
+function slug(name: string): string {
+  const s = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return s || 'raum';
+}
+
+function unique(base: string, taken: (s: string) => boolean, sep = '-'): string {
+  if (!taken(base)) return base;
+  for (let i = 2; ; i++) if (!taken(`${base}${sep}${i}`)) return `${base}${sep}${i}`;
+}
+
+const nextId = (room: Room, prefix: string) => {
+  const used = new Set([...room.walls.map((w) => w.id), ...room.openings.map((o) => o.id)]);
+  for (let i = 1; ; i++) if (!used.has(`${room.id}.${prefix}${i}`)) return `${room.id}.${prefix}${i}`;
+};
+
+const listOr = (xs: string[], none: string) => (xs.length ? xs.join(', ') : none);
+
+export function getRoom(p: Project, ref: string): Room {
+  const r = p.rooms.find((x) => x.id === ref) ?? p.rooms.find((x) => x.name.toLowerCase() === ref.toLowerCase());
+  if (!r) throw new CommandError('room_not_found', `Raum "${ref}" gibt es nicht.`, `Vorhandene Räume: ${listOr(p.rooms.map((x) => x.id), 'noch keine – zuerst create_room aufrufen')}`);
+  return r;
+}
+
+export function getWall(p: Project, ref: string): { room: Room; wall: Wall; index: number } {
+  for (const room of p.rooms) {
+    const index = room.walls.findIndex((w) => w.id === ref);
+    if (index >= 0) return { room, wall: room.walls[index], index };
+  }
+  throw new CommandError('wall_not_found', `Wand "${ref}" gibt es nicht.`, `Vorhandene Wände: ${listOr(p.rooms.flatMap((r) => r.walls.map((w) => w.id)), 'keine')}`);
+}
+
+export function getOpening(p: Project, ref: string): { room: Room; opening: Opening } {
+  for (const room of p.rooms) {
+    const opening = room.openings.find((o) => o.id === ref);
+    if (opening) return { room, opening };
+  }
+  throw new CommandError('opening_not_found', `Öffnung "${ref}" gibt es nicht.`, `Vorhandene Öffnungen: ${listOr(p.rooms.flatMap((r) => r.openings.map((o) => o.id)), 'keine')}`);
+}
+
+function checkFinish(f: Finish, kind: SurfaceKind): Finish {
+  const def = MATERIAL_BY_ID.get(f.material);
+  const valid = [...MATERIAL_BY_ID.values()].filter((m) => m.kinds.includes(kind)).map((m) => m.id).join(', ');
+  if (!def) throw new CommandError('material_not_found', `Material "${f.material}" gibt es nicht.`, `Für diese Fläche möglich: ${valid}`);
+  if (!def.kinds.includes(kind)) throw new CommandError('material_wrong_surface', `Material "${f.material}" passt nicht auf diese Fläche (${kind}).`, `Möglich: ${valid}`);
+  return f;
+}
+
+/** Wandkürzel "w1" innerhalb eines Raums auflösen. */
+const localWall = (room: Room, ref: string) => {
+  const full = ref.includes('.') ? ref : `${room.id}.${ref}`;
+  if (!room.walls.some((w) => w.id === full)) throw new CommandError('wall_not_found', `Wand "${ref}" gehört nicht zum Raum "${room.id}".`, `Wände: ${room.walls.map((w) => w.id).join(', ')}`);
+  return full;
+};
+
+/** Bringt Punkte in den Uhrzeigersinn und entfernt doppelte Ecken. */
+function normalize(points: Vec2[]): Vec2[] {
+  let p = points.map(([x, y]): Vec2 => [round(x, 4), round(y, 4)]);
+  p = p.filter((q, i) => len(sub(q, p[(i + 1) % p.length])) > 1e-3);
+  return signedArea(p) > 0 ? p.reverse() : p;
+}
+
+function fromWalk(steps: { length: number; turn: number }[], heading: number): { points: Vec2[]; notes: string[] } {
+  const points: Vec2[] = [[0, 0]];
+  let h = heading;
+  for (const s of steps) {
+    const r = (h * Math.PI) / 180;
+    points.push(add(points[points.length - 1], [Math.sin(r) * s.length, Math.cos(r) * s.length]));
+    h += s.turn;
+  }
+  const last = points[points.length - 1], gap = len(last), notes: string[] = [];
+  if (gap <= 0.12) {
+    // Aufmaß schließt fast: Messfehler gleichmäßig über alle Ecken verteilen.
+    points.pop();
+    const n = steps.length;
+    for (let i = 1; i < points.length; i++) points[i] = sub(points[i], mul(last, i / n));
+    if (gap > 0.002) notes.push(`Das Aufmaß schließt mit ${round(gap * 100, 1)} cm Abweichung. Der Messfehler wurde auf alle Wände verteilt.`);
+  } else notes.push(`Die letzte Wand wurde automatisch ergänzt, sie ist ${round(gap)} m lang. Bitte mit dem Maß vor Ort vergleichen.`);
+  return { points, notes };
+}
+
+function placeOpening(room: Room, o: Opening, a: { offset?: number; offsetRight?: number; align?: 'left' | 'center' | 'right' }) {
+  const given = [a.offset, a.offsetRight, a.align].filter((x) => x !== undefined).length;
+  if (given > 1) throw new CommandError('ambiguous_position', 'Nur eines von offset, offsetRight oder align angeben.');
+  const L = wallFrame(room, room.walls.findIndex((w) => w.id === o.wall)).length;
+  if (a.offset !== undefined) o.offset = a.offset;
+  else if (a.offsetRight !== undefined) o.offset = L - a.offsetRight - o.width;
+  else if (a.align === 'left') o.offset = 0.1;
+  else if (a.align === 'right') o.offset = L - o.width - 0.1;
+  else if (a.align === 'center') o.offset = (L - o.width) / 2;
+  o.offset = round(o.offset, 4);
+}
+
+// ---------- Prüfung des Gesamtzustands ----------
+export function validate(p: Project): string[] {
+  const warnings: string[] = [];
+  for (const room of p.rooms) {
+    if (room.points.length < 3) throw new CommandError('invalid_polygon', `Raum "${room.id}" braucht mindestens drei Ecken.`);
+    if (selfIntersects(room.points)) throw new CommandError('invalid_polygon', `Die Wände von "${room.id}" überschneiden sich.`, 'Reihenfolge der Ecken oder Vorzeichen von turn prüfen.');
+    if (Math.abs(signedArea(room.points)) < 0.2) throw new CommandError('invalid_polygon', `Raum "${room.id}" ist kleiner als 0,2 m².`);
+    room.walls.forEach((wall, i) => {
+      const L = wallFrame(room, i).length, top = wallTop(room, i);
+      if (L < 0.03) throw new CommandError('wall_too_short', `Wand "${wall.id}" wäre nur ${round(L * 100, 1)} cm lang.`);
+      if (Math.min(...top.map((t) => t[1])) < 0) throw new CommandError('slope_too_low', `Die Dachschräge reicht an Wand "${wall.id}" unter den Boden.`, 'Winkel verkleinern oder kneeHeight vergrößern.');
+      const own = room.openings.filter((o) => o.wall === wall.id);
+      for (const o of own) {
+        if (o.offset < -EPS || o.offset + o.width > L + EPS)
+          throw new CommandError('opening_outside_wall', `"${o.id}" (Breite ${o.width} m, offset ${round(o.offset)} m) passt nicht in Wand "${wall.id}" mit ${round(L)} m Länge.`, o.width > L + EPS ? `width darf höchstens ${round(L)} sein.` : `offset muss zwischen 0 und ${round(L - o.width)} liegen.`);
+        const free = Math.min(heightOnTop(top, o.offset), heightOnTop(top, o.offset + o.width));
+        if (o.sill + o.height > free + EPS) throw new CommandError('opening_too_high', `"${o.id}" endet bei ${round(o.sill + o.height)} m, dort ist die Wand aber nur ${round(free)} m hoch.`, 'height oder sill verkleinern.');
+      }
+      const holes = wallHoles(p, room, i);
+      for (let a = 0; a < holes.length; a++)
+        for (let b = a + 1; b < holes.length; b++) {
+          const x = holes[a], y = holes[b];
+          if (x.from < y.to - EPS && y.from < x.to - EPS && x.bottom < y.top - EPS && y.bottom < x.top - EPS)
+            throw new CommandError('openings_overlap', `"${x.opening.id}" und "${y.opening.id}" überschneiden sich in Wand "${wall.id}".`, 'In einer gemeinsamen Wand genügt eine Tür in einem der beiden Räume; sie wird auf der anderen Seite automatisch ausgespart.');
+        }
+      for (const h of holes) {
+        if (!h.own || !h.interior) continue;
+        const n = neighborsOf(p, room, i).find((x) => h.from < x.to && h.to > x.from);
+        if (n && (h.from < n.from - 0.01 || h.to > n.to + 0.01)) warnings.push(`"${h.opening.id}" ragt über die gemeinsame Wand mit "${n.room.id}" hinaus.`);
+        if (h.opening.type === 'window') warnings.push(`"${h.opening.id}" ist ein Fenster in einer Innenwand zu "${n?.room.id}".`);
+      }
+    });
+    // Eine Tür im Nachbarraum erschließt diesen Raum mit.
+    if (!room.walls.some((_, i) => wallHoles(p, room, i).some((h) => h.opening.type !== 'window'))) warnings.push(`Raum "${room.id}" hat noch keine Tür und keinen Durchgang.`);
+  }
+  for (let i = 0; i < p.rooms.length; i++)
+    for (let j = i + 1; j < p.rooms.length; j++)
+      if (polygonsOverlap(p.rooms[i].points, p.rooms[j].points))
+        throw new CommandError('rooms_overlap', `Die Räume "${p.rooms[i].id}" und "${p.rooms[j].id}" überschneiden sich.`, 'Raum mit update_room (moveTo) verschieben oder beim Anlegen attachTo verwenden.');
+  return [...new Set(warnings)];
+}
+
+// ---------- Befehle ----------
+interface Ctx {
+  project: Project;
+  notes: string[];
+  changed: Set<string>;
+}
+
+export interface Command<S extends z.ZodType = z.ZodType> {
+  name: string;
+  title: string;
+  description: string;
+  input: S;
+  run: (ctx: Ctx, args: any) => void;
+}
+
+const define = <S extends z.ZodType>(c: { name: string; title: string; description: string; input: S; run: (ctx: Ctx, args: z.infer<S>) => void }): Command => c as unknown as Command;
+
+const shiftVertex = (room: Room, i: number, d: Vec2) => {
+  const n = room.points.length, k = ((i % n) + n) % n;
+  room.points[k] = add(room.points[k], d).map((v) => round(v, 4)) as Vec2;
+};
+
+/** Verschiebt sich nur das linke Ende einer Wand, bleiben ihre Öffnungen an ihrem Platz im Raum. */
+function keepOpenings(room: Room, change: () => void) {
+  const before = new Map(room.walls.map((w, i) => [w.id, wallFrame(room, i)]));
+  change();
+  room.walls.forEach((w, i) => {
+    const a = before.get(w.id), b = wallFrame(room, i);
+    if (!a || len(sub(a.start, b.start)) < EPS || len(sub(a.end, b.end)) > EPS) return;
+    for (const o of room.openings) if (o.wall === w.id) o.offset = round(dot(sub(add(a.start, mul(a.dir, o.offset)), b.start), b.dir), 4);
+  });
+}
+
+/** Öffnungen, Schrägen und Oberflächen beim Teilen einer Wand auf die Teilstücke verteilen. */
+function insertVertices(room: Room, index: number, at: { s: number; out: number }[]) {
+  const f = wallFrame(room, index), wall = room.walls[index];
+  const pts = at.map(({ s, out }) => add(add(f.start, mul(f.dir, s)), mul(f.inward, -out)).map((v) => round(v, 4)) as Vec2);
+  const fresh: Wall[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const w: Wall = { id: nextId({ ...room, walls: [...room.walls, ...fresh] }, 'w'), thickness: wall.thickness };
+    if (wall.finish) w.finish = { ...wall.finish };
+    fresh.push(w);
+  }
+  room.points.splice(index + 1, 0, ...pts);
+  room.walls.splice(index + 1, 0, ...fresh);
+  return fresh;
+}
+
+const DEFAULTS: Record<Opening['type'], Omit<Opening, 'id' | 'wall' | 'offset' | 'type'>> = {
+  door: { width: 0.885, height: 2.01, sill: 0, style: 'flush', leaves: 1, hinge: 'left', swing: 'in', open: 0, color: '#f3f2ee', frameColor: '#f3f2ee' },
+  window: { width: 1.2, height: 1.35, sill: 0.9, style: 'flush', leaves: 2, hinge: 'left', swing: 'in', open: 0, color: '#f5f5f3', frameColor: '#f5f5f3' },
+  passage: { width: 1, height: 2.1, sill: 0, style: 'flush', leaves: 1, hinge: 'left', swing: 'in', open: 0, color: '#f3f2ee', frameColor: '#f3f2ee' },
+};
+
+export const COMMANDS: Command[] = [
+  define({
+    name: 'create_room',
+    title: 'Raum anlegen',
+    description:
+      'Legt einen Raum mit Wänden, Boden und Decke an. Maße sind lichte Innenmaße. Form auf genau eine Art angeben: size (Rechteck), walls (Wand für Wand abgeschritten, im Uhrzeigersinn, ideal für ein Aufmaß vor Ort) oder points (Innenecken als Koordinaten). ' +
+      'Weitere rechteckige Räume am besten mit attachTo an eine vorhandene Wand setzen; Abstand und Zwischenwand stimmen dann automatisch. Wände heißen danach <raum>.w1, .w2, … im Uhrzeigersinn; bei size ist w1 die Westwand, w2 Nord, w3 Ost, w4 Süd.',
+    input: z.strictObject({
+      name: z.string().min(1).max(80).describe('Anzeigename, z. B. "Wohnzimmer".'),
+      id: id.optional(),
+      size: z.strictObject({ width: meters(0.3, 100, 'Ausdehnung in x-Richtung (West–Ost), bei attachTo entlang der Wand.'), depth: meters(0.3, 100, 'Ausdehnung in y-Richtung (Süd–Nord), bei attachTo von der Wand weg.') }).optional(),
+      walls: walk.optional().describe('Wände der Reihe nach im Uhrzeigersinn. Die letzte Wand darf fehlen, sie wird ergänzt.'),
+      heading: z.number().min(-360).max(360).default(0).describe('Nur für walls: Richtung der ersten Wand in Grad, 0 = +y, 90 = +x.'),
+      points: z.array(vec2).min(3).max(100).optional().describe('Innenecken [x, y] in Metern, Reihenfolge egal ob im oder gegen den Uhrzeigersinn.'),
+      at: vec2.optional().describe('Position der südwestlichen Ecke des umschließenden Rechtecks. Ohne Angabe: Ursprung bzw. rechts neben den vorhandenen Räumen.'),
+      attachTo: z
+        .strictObject({
+          wall: wallRef,
+          offset: z.number().min(-100).max(100).default(0).describe('Beginn des neuen Raums, gemessen vom linken Ende dieser Wand, von innen gesehen.'),
+          align: z.enum(['left', 'center', 'right']).optional().describe('Alternativ zu offset.'),
+        })
+        .optional()
+        .describe('Rechteckigen Raum (size) außen an eine vorhandene Wand setzen.'),
+      height: meters(1, 20, 'Lichte Raumhöhe.').default(2.5),
+      wallThickness: thickness.default(0.115).describe('Wanddicke in Metern. Üblich: 0.115 Innenwand, 0.24 bis 0.365 Außenwand. Einzelne Wände mit update_wall ändern.'),
+      slopes: z.array(slope).max(8).default([]).describe('Dachschrägen, z. B. [{"wall":"w1","kneeHeight":1.0,"angle":45}].'),
+      floor: finish.optional(),
+      wallFinish: finish.optional(),
+      ceiling: finish.optional(),
+      skirting: skirting.optional(),
+    }),
+    run(ctx, a) {
+      const { project: p } = ctx;
+      if ([a.size, a.walls, a.points].filter(Boolean).length !== 1) throw new CommandError('shape_required', 'Genau eine Form angeben: size, walls oder points.');
+      if (a.id && p.rooms.some((r) => r.id === a.id)) throw new CommandError('id_taken', `Die ID "${a.id}" ist schon vergeben.`);
+      let points: Vec2[];
+      if (a.attachTo) {
+        if (!a.size) throw new CommandError('attach_needs_size', 'attachTo funktioniert nur zusammen mit size.', 'Andere Formen mit points in Weltkoordinaten anlegen oder mit at positionieren.');
+        if (a.at) throw new CommandError('ambiguous_position', 'Entweder at oder attachTo angeben.');
+        const { room, wall, index } = getWall(p, a.attachTo.wall), f = wallFrame(room, index), { width, depth } = a.size;
+        const off = a.attachTo.align === 'center' ? (f.length - width) / 2 : a.attachTo.align === 'right' ? f.length - width : a.attachTo.offset;
+        const at = (s: number, out: number) => add(add(f.start, mul(f.dir, s)), mul(f.inward, -out));
+        points = normalize([at(off, wall.thickness), at(off + width, wall.thickness), at(off + width, wall.thickness + depth), at(off, wall.thickness + depth)]);
+        // Zählung wie bei freistehenden Räumen beginnen: südwestliche Ecke zuerst.
+        const first = points.reduce((b, q, i) => (q[0] + q[1] < points[b][0] + points[b][1] - EPS ? i : b), 0);
+        points = [...points.slice(first), ...points.slice(0, first)];
+      } else {
+        if (a.size) points = [[0, 0], [0, a.size.depth], [a.size.width, a.size.depth], [a.size.width, 0]];
+        else if (a.walls) {
+          const w = fromWalk(a.walls, a.heading);
+          points = w.points;
+          ctx.notes.push(...w.notes);
+          if (signedArea(points) > 0) throw new CommandError('wrong_direction', 'Die Wände laufen gegen den Uhrzeigersinn.', 'Im Raum stehend im Uhrzeigersinn messen; normale Zimmerecken haben turn 90.');
+        } else points = a.points!;
+        points = normalize(points);
+        const b = bounds(points);
+        let target = a.at;
+        if (!target && !a.points) target = p.rooms.length ? [round(bounds(p.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
+        if (target) points = points.map((q) => add(q, sub(target, [b.minX, b.minY])).map((v) => round(v, 4)) as Vec2);
+      }
+      const roomId = a.id ?? unique(slug(a.name), (s) => p.rooms.some((r) => r.id === s));
+      const room: Room = {
+        id: roomId,
+        name: a.name,
+        points,
+        walls: points.map((_, i) => ({ id: `${roomId}.w${i + 1}`, thickness: a.wallThickness })),
+        height: a.height,
+        slopes: [],
+        openings: [],
+        floor: checkFinish(a.floor ?? { material: 'oak-planks' }, 'floor'),
+        wallFinish: checkFinish(a.wallFinish ?? { material: 'paint' }, 'wall'),
+        ceiling: checkFinish(a.ceiling ?? { material: 'paint', color: '#f7f6f3' }, 'ceiling'),
+        skirting: a.skirting === undefined ? { height: 0.06, color: '#f3f2ee' } : a.skirting,
+        lamp: { on: false, lumens: 1500, kelvin: 2900 },
+      };
+      room.slopes = a.slopes.map((s) => ({ ...s, wall: localWall(room, s.wall) }));
+      p.rooms.push(room);
+      ctx.changed.add(roomId);
+    },
+  }),
+
+  define({
+    name: 'update_room',
+    title: 'Raum ändern',
+    description: 'Ändert Name, Höhe, Dachschrägen, Oberflächen, Sockelleiste oder Lage eines Raums. Nur angegebene Felder ändern sich.',
+    input: z.strictObject({
+      room: roomRef,
+      name: z.string().min(1).max(80).optional(),
+      height: meters(1, 20, 'Lichte Raumhöhe.').optional(),
+      slopes: z.array(slope).max(8).optional().describe('Ersetzt alle Dachschrägen. Leere Liste = flache Decke.'),
+      floor: finish.optional(),
+      wallFinish: finish.optional().describe('Oberfläche aller Wände ohne eigene Oberfläche.'),
+      ceiling: finish.optional(),
+      skirting: skirting.optional(),
+      moveTo: vec2.optional().describe('Neue Position der südwestlichen Ecke des umschließenden Rechtecks.'),
+      moveBy: vec2.optional().describe('Raum um [dx, dy] verschieben.'),
+      rotate: z.number().min(-360).max(360).optional().describe('Raum um seine Mitte drehen, Grad gegen den Uhrzeigersinn.'),
+    }),
+    run(ctx, a) {
+      const room = getRoom(ctx.project, a.room);
+      if (a.name) room.name = a.name;
+      if (a.height) room.height = a.height;
+      if (a.slopes) room.slopes = a.slopes.map((s) => ({ ...s, wall: localWall(room, s.wall) }));
+      if (a.floor) room.floor = checkFinish(a.floor, 'floor');
+      if (a.wallFinish) room.wallFinish = checkFinish(a.wallFinish, 'wall');
+      if (a.ceiling) room.ceiling = checkFinish(a.ceiling, 'ceiling');
+      if (a.skirting !== undefined) room.skirting = a.skirting;
+      if (a.rotate) {
+        const b = bounds(room.points), c: Vec2 = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2], r = (a.rotate * Math.PI) / 180;
+        room.points = room.points.map((q) => {
+          const d = sub(q, c);
+          return add(c, [d[0] * Math.cos(r) - d[1] * Math.sin(r), d[0] * Math.sin(r) + d[1] * Math.cos(r)]).map((v) => round(v, 4)) as Vec2;
+        });
+      }
+      if (a.moveTo || a.moveBy) {
+        const b = bounds(room.points), d = a.moveTo ? sub(a.moveTo, [b.minX, b.minY]) : a.moveBy!;
+        room.points = room.points.map((q) => add(q, d).map((v) => round(v, 4)) as Vec2);
+      }
+      ctx.changed.add(room.id);
+    },
+  }),
+
+  define({
+    name: 'delete_room',
+    title: 'Raum löschen',
+    description: 'Löscht einen Raum mit allen Wänden und Öffnungen. Mit undo rückgängig zu machen.',
+    input: z.strictObject({ room: roomRef }),
+    run(ctx, a) {
+      const room = getRoom(ctx.project, a.room);
+      ctx.project.rooms = ctx.project.rooms.filter((r) => r !== room);
+      ctx.changed.add(room.id);
+    },
+  }),
+
+  define({
+    name: 'update_wall',
+    title: 'Wand ändern',
+    description:
+      'Ändert eine Wand. length setzt die Innenlänge und verschiebt dafür die im Uhrzeigersinn folgende Wand. move verschiebt die Wand parallel nach außen (positiv, Raum wird größer) oder innen (negativ). finish setzt eine eigene Oberfläche, z. B. für eine Akzentwand.',
+    input: z.strictObject({
+      wall: wallRef,
+      length: meters(0.05, 100, 'Neue Innenlänge.').optional(),
+      move: z.number().min(-50).max(50).optional().describe('Parallelverschiebung in Metern, positiv = nach außen.'),
+      thickness: thickness.optional(),
+      finish: finish.nullable().optional().describe('Eigene Oberfläche. null = wieder wie der Raum.'),
+    }),
+    run(ctx, a) {
+      const { room, wall, index } = getWall(ctx.project, a.wall), n = room.points.length;
+      if (a.length !== undefined) {
+        const f = wallFrame(room, index), d = mul(f.dir, a.length - f.length);
+        keepOpenings(room, () => {
+          shiftVertex(room, index + 1, d);
+          // Folgewand parallel mitnehmen, damit rechte Winkel erhalten bleiben.
+          if (n > 3) shiftVertex(room, index + 2, d);
+        });
+      }
+      if (a.move) {
+        const f = wallFrame(room, index), d = mul(f.inward, -a.move);
+        keepOpenings(room, () => {
+          shiftVertex(room, index, d);
+          shiftVertex(room, index + 1, d);
+        });
+      }
+      if (a.thickness !== undefined) wall.thickness = a.thickness;
+      if (a.finish === null) delete wall.finish;
+      else if (a.finish) wall.finish = checkFinish(a.finish, 'wall');
+      ctx.changed.add(room.id).add(wall.id);
+    },
+  }),
+
+  define({
+    name: 'add_projection',
+    title: 'Vorsprung oder Nische',
+    description:
+      'Baut in eine Wand einen Vorsprung (z. B. Kaminschacht, Pfeiler) oder eine Nische ein. depth positiv = ragt in den Raum, negativ = Nische nach außen. Die Wand wird dabei geteilt; das linke Stück behält seine ID, die neuen IDs stehen im Ergebnis.',
+    input: z.strictObject({
+      wall: wallRef,
+      offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen. 0 = in der Ecke.'),
+      width: meters(0.03, 50, 'Breite entlang der Wand.'),
+      depth: z.number().min(-10).max(10).refine((v) => Math.abs(v) >= 0.02, 'depth muss mindestens 0.02 betragen').describe('Tiefe in Metern. Positiv = in den Raum, negativ = Nische.'),
+    }),
+    run(ctx, a) {
+      const { room, wall, index } = getWall(ctx.project, a.wall), L = wallFrame(room, index).length, end = a.offset + a.width;
+      if (end > L + EPS) throw new CommandError('projection_outside_wall', `Der Vorsprung endet bei ${round(end)} m, die Wand ist nur ${round(L)} m lang.`);
+      const atLeft = a.offset < 0.001, atRight = end > L - 0.001;
+      if (atLeft && atRight) throw new CommandError('projection_full_wall', 'Der Vorsprung wäre so breit wie die Wand.', 'Stattdessen update_wall mit move verwenden.');
+      const mine = room.openings.filter((o) => o.wall === wall.id);
+      for (const o of mine) if (o.offset < end - EPS && o.offset + o.width > a.offset + EPS) throw new CommandError('projection_hits_opening', `Der Vorsprung überdeckt "${o.id}".`);
+      const out = -a.depth;
+      if (atLeft) {
+        // In der linken Ecke: Anfangsecke versetzen, dann zurück auf die Wandflucht.
+        const f = wallFrame(room, index);
+        const fresh = insertVertices(room, index, [{ s: end, out }, { s: end, out: 0 }]);
+        room.points[index] = add(f.start, mul(f.inward, a.depth)).map((v) => round(v, 4)) as Vec2;
+        for (const o of mine) { o.wall = fresh[1].id; o.offset = round(o.offset - end, 4); }
+        for (const s of room.slopes) if (s.wall === wall.id) s.wall = fresh[1].id;
+        ctx.notes.push(`Neue Wände: ${fresh.map((w) => w.id).join(', ')}. "${fresh[1].id}" ist der Rest der ursprünglichen Wand.`);
+      } else if (atRight) {
+        const f = wallFrame(room, index);
+        const next = (index + 1) % room.points.length;
+        const moved = add(f.end, mul(f.inward, a.depth)).map((v) => round(v, 4)) as Vec2;
+        keepOpenings(room, () => { room.points[next] = moved; });
+        // insertVertices rechnet mit der Ausgangswand, deshalb Punkte direkt setzen.
+        const p0 = add(f.start, mul(f.dir, a.offset)).map((v) => round(v, 4)) as Vec2;
+        const p1 = add(p0, mul(f.inward, a.depth)).map((v) => round(v, 4)) as Vec2;
+        const fresh: Wall[] = [];
+        for (let i = 0; i < 2; i++) fresh.push({ id: nextId({ ...room, walls: [...room.walls, ...fresh] }, 'w'), thickness: wall.thickness, ...(wall.finish ? { finish: { ...wall.finish } } : {}) });
+        room.points.splice(index + 1, 0, p0, p1);
+        room.walls.splice(index + 1, 0, ...fresh);
+        ctx.notes.push(`Neue Wände: ${fresh.map((w) => w.id).join(', ')}.`);
+      } else {
+        const fresh = insertVertices(room, index, [{ s: a.offset, out: 0 }, { s: a.offset, out }, { s: end, out }, { s: end, out: 0 }]);
+        for (const o of mine) if (o.offset >= end - EPS) { o.wall = fresh[3].id; o.offset = round(o.offset - end, 4); }
+        ctx.notes.push(`Neue Wände: ${fresh.map((w) => w.id).join(', ')}. "${fresh[1].id}" ist die Stirnseite, "${fresh[3].id}" der rechte Rest der ursprünglichen Wand.`);
+      }
+      ctx.changed.add(room.id);
+    },
+  }),
+
+  define({
+    name: 'add_opening',
+    title: 'Tür, Fenster oder Durchgang einbauen',
+    description:
+      'Baut eine Tür, ein Fenster oder einen offenen Durchgang in eine Wand ein. Position von innen gesehen, wahlweise mit offset (von links), offsetRight (von rechts) oder align; ohne Angabe mittig. Maße sind die Maueröffnung einschließlich Rahmen. ' +
+      'Standard: Tür 0.885 × 2.01, Fenster 1.20 × 1.35 bei 0.90 Brüstung, Durchgang 1.00 × 2.10. In einer gemeinsamen Wand zweier Räume nur einmal einbauen, die andere Seite wird automatisch ausgespart.',
+    input: z.strictObject({ type: z.enum(['door', 'window', 'passage']), wall: wallRef, id: id.optional().describe('Eigener Kurzname, z. B. "balkontuer". Wird zu <raum>.<id>.'), ...openingShared }),
+    run(ctx, a) {
+      const { room, wall } = getWall(ctx.project, a.wall);
+      const { type, wall: _w, id: own, offset, offsetRight, align, ...rest } = a;
+      const newId = own ? `${room.id}.${own}` : nextId(room, type);
+      if (room.openings.some((o) => o.id === newId) || room.walls.some((w) => w.id === newId)) throw new CommandError('id_taken', `Die ID "${newId}" ist schon vergeben.`);
+      const o: Opening = { id: newId, type, wall: wall.id, offset: 0, ...DEFAULTS[type] };
+      for (const [k, v] of Object.entries(rest)) if (v !== undefined) (o as any)[k] = v;
+      if (type === 'door') {
+        if (o.leaves > 2) throw new CommandError('invalid_leaves', 'Türen haben einen oder zwei Flügel.');
+        if (a.leaves === undefined && o.width >= 1.3) o.leaves = 2;
+      }
+      if (type === 'window' && a.leaves === undefined) o.leaves = Math.max(1, Math.min(6, Math.round(o.width / 0.8)));
+      placeOpening(room, o, offset === undefined && offsetRight === undefined && !align ? { align: 'center' } : { offset, offsetRight, align });
+      room.openings.push(o);
+      ctx.changed.add(room.id).add(o.id);
+    },
+  }),
+
+  define({
+    name: 'update_opening',
+    title: 'Öffnung ändern',
+    description: 'Ändert Lage, Maße oder Aussehen einer Tür, eines Fensters oder Durchgangs. Nur angegebene Felder ändern sich. Mit wall in eine andere Wand desselben Raums versetzen.',
+    input: z.strictObject({ opening: openingRef, wall: wallRef.optional(), ...openingShared }),
+    run(ctx, a) {
+      const { room, opening: o } = getOpening(ctx.project, a.opening);
+      const { opening: _o, wall, offset, offsetRight, align, ...rest } = a;
+      if (wall) o.wall = localWall(room, wall);
+      for (const [k, v] of Object.entries(rest)) if (v !== undefined) (o as any)[k] = v;
+      if (o.type === 'door' && o.leaves > 2) throw new CommandError('invalid_leaves', 'Türen haben einen oder zwei Flügel.');
+      placeOpening(room, o, { offset, offsetRight, align });
+      ctx.changed.add(room.id).add(o.id);
+    },
+  }),
+
+  define({
+    name: 'delete_opening',
+    title: 'Öffnung entfernen',
+    description: 'Entfernt eine Tür, ein Fenster oder einen Durchgang und schließt die Wand.',
+    input: z.strictObject({ opening: openingRef }),
+    run(ctx, a) {
+      const { room, opening } = getOpening(ctx.project, a.opening);
+      room.openings = room.openings.filter((o) => o !== opening);
+      ctx.changed.add(room.id).add(opening.id);
+    },
+  }),
+
+  define({
+    name: 'set_daylight',
+    title: 'Tageslicht einstellen',
+    description: 'Stellt Datum, Uhrzeit, Bewölkung und Standort ein. Der Sonnenstand wird daraus berechnet und fällt entsprechend durch die Fenster.',
+    input: z.strictObject({
+      month: z.int().min(1).max(12).optional(),
+      day: z.int().min(1).max(31).optional(),
+      hour: z.number().min(0).max(24).optional().describe('Sonnenzeit in Stunden, 12 = Sonne am höchsten, 14.5 = halb drei.'),
+      clouds: z.number().min(0).max(1).optional().describe('0 = klarer Himmel mit harten Schatten, 1 = bedeckt mit weichem Licht.'),
+      latitude: z.number().min(-66).max(66).optional().describe('Breitengrad des Standorts, Deutschland 47 bis 55.'),
+      north: z.number().min(-360).max(360).optional().describe('Kompassrichtung, in die die +y-Achse des Grundrisses zeigt. 0 = Norden, 90 = Osten.'),
+    }),
+    run(ctx, { latitude, north, ...d }) {
+      for (const [k, v] of Object.entries(d)) if (v !== undefined) (ctx.project.daylight as any)[k] = v;
+      if (latitude !== undefined) ctx.project.site.latitude = latitude;
+      if (north !== undefined) ctx.project.site.north = ((north % 360) + 360) % 360;
+      ctx.changed.add('daylight');
+    },
+  }),
+
+  define({
+    name: 'set_lamp',
+    title: 'Deckenlicht einstellen',
+    description: 'Schaltet das neutrale Deckenlicht eines Raums. Nützlich für Räume ohne Fenster und für Abendstimmung.',
+    input: z.strictObject({
+      room: roomRef,
+      on: z.boolean().optional(),
+      lumens: z.number().min(50).max(20000).optional().describe('Lichtstrom, z. B. 800 = eine 60-W-Birne, 3000 = helles Wohnzimmer.'),
+      kelvin: z.number().min(1800).max(8000).optional().describe('Farbtemperatur: 2700 warmweiß, 4000 neutral, 6500 Tageslicht.'),
+    }),
+    run(ctx, { room: ref, ...v }) {
+      const room = getRoom(ctx.project, ref);
+      for (const [k, x] of Object.entries(v)) if (x !== undefined) (room.lamp as any)[k] = x;
+      ctx.changed.add(room.id);
+    },
+  }),
+
+  define({
+    name: 'set_exposure',
+    title: 'Helligkeit korrigieren',
+    description: 'Korrigiert die automatische Belichtung in Blendenstufen. +1 = doppelt so hell.',
+    input: z.strictObject({ exposure: z.number().min(-4).max(4) }),
+    run(ctx, a) {
+      ctx.project.exposure = a.exposure;
+      ctx.changed.add('exposure');
+    },
+  }),
+
+  define({
+    name: 'rename_project',
+    title: 'Projekt umbenennen',
+    description: 'Ändert den Namen des geöffneten Projekts.',
+    input: z.strictObject({ name: z.string().min(1).max(80) }),
+    run(ctx, a) {
+      ctx.project.name = a.name;
+      ctx.changed.add('project');
+    },
+  }),
+];
+
+export const COMMAND_BY_NAME = new Map(COMMANDS.map((c) => [c.name, c]));
+
+export interface CommandCall {
+  command: string;
+  args?: unknown;
+}
+
+export interface ExecuteResult {
+  project: Project;
+  changed: string[];
+  notes: string[];
+  warnings: string[];
+}
+
+export function parseArgs<T extends z.ZodType>(schema: T, args: unknown, label: string): z.infer<T> {
+  const r = schema.safeParse(args ?? {});
+  if (r.success) return r.data;
+  const lines = r.error.issues.map((i) => `${i.path.join('.') || label}: ${i.message}`);
+  const cm = r.error.issues.some((i) => i.code === 'too_big' && (i as any).origin === 'number');
+  throw new CommandError('invalid_arguments', lines.join('; '), cm ? 'Alle Längen sind in Metern anzugeben, nicht in Zentimetern.' : undefined);
+}
+
+/** Führt Befehle atomar aus: Scheitert einer, bleibt das Projekt unverändert. */
+export function execute(project: Project, calls: CommandCall[]): ExecuteResult {
+  const ctx: Ctx = { project: structuredClone(project), notes: [], changed: new Set() };
+  let firstInvalid: CommandError | null = null;
+  calls.forEach((call, i) => {
+    const at = calls.length > 1 ? `Schritt ${i + 1} (${call.command}): ` : '';
+    try {
+      const cmd = COMMAND_BY_NAME.get(call.command);
+      if (!cmd) throw new CommandError('unknown_command', `Befehl "${call.command}" gibt es nicht.`, `Verfügbar: ${COMMANDS.map((c) => c.name).join(', ')}`);
+      cmd.run(ctx, parseArgs(cmd.input, call.args, call.command));
+    } catch (e) {
+      if (e instanceof CommandError) throw new CommandError(e.code, at + e.message, e.hint);
+      throw e;
+    }
+    // Zwischenstände dürfen ungültig sein, wenn ein späterer Schritt sie behebt.
+    try {
+      validate(ctx.project);
+      firstInvalid = null;
+    } catch (e) {
+      if (!(e instanceof CommandError)) throw e;
+      firstInvalid ??= new CommandError(e.code, at + e.message, e.hint);
+    }
+  });
+  if (firstInvalid) throw firstInvalid;
+  const warnings = validate(ctx.project);
+  ctx.project.revision = project.revision + 1;
+  return { project: ctx.project, changed: [...ctx.changed], notes: ctx.notes, warnings };
+}
+

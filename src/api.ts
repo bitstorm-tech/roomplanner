@@ -1,0 +1,46 @@
+import type { Project } from '../shared/model.ts';
+import type { CameraPose } from '../shared/camera.ts';
+import type { Job } from './render/engine.ts';
+
+export interface Snapshot { project: Project; history: { canUndo: boolean; canRedo: boolean } }
+
+export class ApiError extends Error {
+  hint?: string;
+  constructor(message: string, hint?: string) { super(message); this.hint = hint; }
+}
+
+/** Ruft dasselbe Werkzeug auf, das auch Agenten benutzen. */
+export async function call<T = any>(tool: string, args: object = {}): Promise<T> {
+  const r = await fetch(`/api/tools/${tool}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+  const body = await r.json();
+  if (!r.ok) throw new ApiError(body.error?.message ?? 'Unbekannter Fehler', body.error?.hint);
+  return body;
+}
+
+export interface Handlers {
+  project: (s: Snapshot) => void;
+  view: (p: CameraPose) => void;
+  render: (j: Job) => Promise<Blob>;
+  online: (on: boolean) => void;
+}
+
+export function connect(h: Handlers) {
+  let client = '', canRender = false;
+  const es = new EventSource('/api/events');
+  const announce = () => { if (client) void fetch(`/api/clients/${client}`, { method: 'POST', body: JSON.stringify({ canRender, visible: !document.hidden }) }); };
+  es.addEventListener('hello', (e) => { const d = JSON.parse(e.data); client = d.client; h.online(true); h.project(d); announce(); });
+  es.addEventListener('project', (e) => h.project(JSON.parse(e.data)));
+  es.addEventListener('view', (e) => h.view(JSON.parse(e.data)));
+  es.addEventListener('render', async (e) => {
+    const job = JSON.parse(e.data) as Job;
+    try {
+      const png = await h.render(job);
+      await fetch(`/api/renders/${job.id}`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png });
+    } catch (err) {
+      await fetch(`/api/renders/${job.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: err instanceof Error ? err.message : String(err) }) });
+    }
+  });
+  es.onerror = () => h.online(false);
+  document.addEventListener('visibilitychange', announce);
+  return { setCanRender(v: boolean) { canRender = v; announce(); }, close: () => es.close() };
+}

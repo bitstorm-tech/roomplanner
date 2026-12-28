@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { resolveView, type CameraPose } from '../../shared/camera.ts';
+import { formatM } from '../../shared/floorplan.ts';
+import { signedArea, sunPosition } from '../../shared/geometry.ts';
+import { ApiError, call, connect, type Snapshot } from '../api.ts';
+import { Engine, type RenderStatus } from '../render/engine.ts';
+import { Inspector } from './Inspector.tsx';
+import { Plan, type Selection } from './Plan.tsx';
+
+type Mode = 'plan' | 'model' | 'room';
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+
+export function App() {
+  const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
+
+  const run = useCallback(async (tool: string, args: object = {}) => {
+    try {
+      const r = await call(tool, args);
+      setError(null);
+      return r;
+    } catch (e) {
+      setError({ text: e instanceof Error ? e.message : String(e), hint: e instanceof ApiError ? e.hint : undefined });
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const e = new Engine();
+    engine.current = e;
+    if (import.meta.env.DEV) Object.assign(window, { engine: e });
+    e.onStatus = setStatus;
+    e.onPick = (h) => setSelection(h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
+    ready.current = e.init(canvas.current!).then(() => e);
+    const apply = (s: Snapshot) => {
+      const first = framed.current !== s.project.id || (latest.current?.project.rooms.length === 0 && s.project.rooms.length > 0);
+      latest.current = s;
+      setSnap(s);
+      void ready.current!.then(async (en) => {
+        await en.setProject(s.project);
+        if (first && s.project.rooms.length) { framed.current = s.project.id; en.setPose(resolveView(s.project, { view: 'room', aspect: en.aspect })); }
+      }).catch(() => {});
+    };
+    const link = connect({
+      project: apply,
+      online: setOnline,
+      view: (pose: CameraPose) => { setMode(pose.inside ? 'room' : 'model'); void ready.current!.then((en) => en.setPose(pose)); },
+      render: async (job) => { const en = await ready.current!; if (latest.current) await en.setProject(latest.current.project); return en.render(job); },
+    });
+    ready.current.then(() => link.setCanRender(true), (err) => setGpuError(err instanceof Error ? err.message : String(err)));
+    return () => { link.close(); void ready.current?.then((en) => en.dispose(), () => {}); };
+  }, []);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).matches('input, select, textarea')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void run(e.shiftKey ? 'redo' : 'undo'); }
+      if (e.key === 'Escape') setSelection({});
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selection.opening) { e.preventDefault(); void run('delete_opening', { opening: selection.opening }).then(() => setSelection({})); }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [run, selection]);
+
+  const project = snap?.project;
+  const go = (m: Mode, room = selection.room) => {
+    setMode(m);
+    if (m !== 'plan' && project?.rooms.length) engine.current?.setPose(resolveView(project, { ...(m === 'room' ? { view: 'room', room } : { view: 'overview' }), aspect: engine.current.aspect }));
+  };
+  const day = project?.daylight, sun = project && day ? sunPosition(project.site.latitude, day.month, day.day, day.hour) : null;
+  const save = async () => {
+    const e = engine.current;
+    if (!project?.rooms.length || !e) return;
+    // Genau der Bildausschnitt, der gerade zu sehen ist.
+    const { position, target, fov } = e.pose, long = 1920, size = e.aspect > 1 ? [long, long / e.aspect] : [long * e.aspect, long];
+    const r = await run('render_view', { view: 'custom', position, target, fov, width: Math.round(size[0]), height: Math.round(size[1]), quality: 'photo' });
+    if (r?.image) Object.assign(document.createElement('a'), { href: `data:image/png;base64,${r.image.data}`, download: `${project.id}.png` }).click();
+  };
+
+  return (
+    <div className="app">
+      <aside className="left">
+        <div className="brand"><b>{project?.name ?? 'Raumplaner'}</b><span className={online ? 'dot' : 'dot off'} title={online ? 'Verbunden' : 'Keine Verbindung zum Server'} /></div>
+        <nav aria-label="Räume">
+          {project?.rooms.map((r) => (
+            <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>
+              <button onClick={() => { setSelection({ room: r.id }); if (mode === 'room') go('room', r.id); }}><span>{r.name}</span><i>{formatM(Math.abs(signedArea(r.points)))} m²</i></button>
+              {selection.room === r.id && r.openings.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}</ul>}
+            </div>
+          ))}
+          <button className="add" onClick={() => setSelection({})}>Raum hinzufügen</button>
+        </nav>
+        {day && (
+          <div className="light">
+            <h3>Tageslicht</h3>
+            <label><span>Uhrzeit<i>{clock(day.hour)}</i></span><Slider min={4} max={22} step={0.25} value={day.hour} label="Uhrzeit" onCommit={(hour) => run('set_daylight', { hour })} /></label>
+            <label><span>Bewölkung<i>{Math.round(day.clouds * 100)} %</i></span><Slider min={0} max={1} step={0.05} value={day.clouds} label="Bewölkung" onCommit={(clouds) => run('set_daylight', { clouds })} /></label>
+            <label><span>Monat</span><select value={day.month} onChange={(e) => run('set_daylight', { month: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>
+            <p>{sun && sun.elevation > 0 ? `Sonne ${Math.round(sun.elevation)}° über dem Horizont` : 'Sonne unter dem Horizont'}</p>
+          </div>
+        )}
+        <button className="agent" onClick={() => setAgentOpen(true)}>Agent verbinden</button>
+      </aside>
+
+      <main>
+        <canvas ref={canvas} tabIndex={0} aria-label="3D-Ansicht" />
+        {mode === 'plan' && project && <Plan project={project} selection={selection} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
+        {project && !project.rooms.length && mode !== 'plan' && <div className="empty"><h1>Noch kein Raum</h1><p>Lege rechts den ersten Raum an oder lass einen Agenten nach deinen Maßen modellieren.</p></div>}
+        {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
+        <div className="top">
+        <div className="bar" role="tablist" aria-label="Ansicht">
+          {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} onClick={() => go(m)}>{t}</button>)}
+        </div>
+        <div className="tools">
+          <button disabled={!snap?.history.canUndo} onClick={() => run('undo')}>Rückgängig</button>
+          <button disabled={!snap?.history.canRedo} onClick={() => run('redo')}>Wiederholen</button>
+          <button disabled={!project?.rooms.length || status.phase === 'job'} onClick={save}>Bild speichern</button>
+        </div>
+        </div>
+        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <Status s={status} inside={mode === 'room'} />}
+        {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
+      </main>
+
+      <aside className="right">{project && <Inspector project={project} selection={selection} run={run} onSelect={setSelection} />}</aside>
+      {agentOpen && <AgentDialog onClose={() => setAgentOpen(false)} />}
+    </div>
+  );
+}
+
+function Slider({ value, label, onCommit, ...p }: { value: number; label: string; min: number; max: number; step: number; onCommit: (v: number) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  useEffect(() => {
+    if (v === value) return;
+    const t = setTimeout(() => onCommit(v), 180);
+    return () => clearTimeout(t);
+  }, [v]);
+  return <input type="range" aria-label={label} value={v} {...p} onChange={(e) => setV(Number(e.target.value))} />;
+}
+
+function Status({ s, inside }: { s: RenderStatus; inside: boolean }) {
+  const text = s.phase === 'loading' || s.phase === 'compiling' ? 'Foto wird vorbereitet' : s.phase === 'job' ? 'Bild wird gerendert' : s.phase === 'rendering' ? 'Foto wird feiner' : s.phase === 'done' ? 'Foto fertig' : 'Echtzeit';
+  return <div className="status"><span>{text}</span><i>{inside ? 'Ziehen: umsehen · W A S D: gehen' : 'Ziehen: drehen · Mausrad: Abstand'}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
+}
+
+function AgentDialog({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null), cmd = `claude mcp add --transport http roomplanner ${location.origin}/mcp`, [copied, setCopied] = useState(false);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current?.close()}>
+      <h2>Agent verbinden</h2>
+      <p>Jeder MCP-fähige Agent kann alles, was du hier von Hand machst. Für Claude Code genügt dieser Befehl:</p>
+      <pre>{cmd}</pre>
+      <div className="row"><button className="primary" onClick={() => navigator.clipboard.writeText(cmd).then(() => setCopied(true))}>{copied ? 'Kopiert' : 'Befehl kopieren'}</button><button onClick={() => ref.current?.close()}>Schließen</button></div>
+      <p className="small">Andere Clients: MCP unter <code>{location.origin}/mcp</code>, REST unter <code>/api/openapi.json</code>, Anleitung unter <code>/llms.txt</code>.</p>
+    </dialog>
+  );
+}

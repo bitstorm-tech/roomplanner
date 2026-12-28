@@ -1,0 +1,111 @@
+/**
+ * Datenmodell. Alle Längen in Metern, Winkel in Grad.
+ * Grundriss: x zeigt nach Osten, y nach Norden, z nach oben (vor Drehung durch site.north).
+ * Räume speichern ihre lichten Innenmaße; die Wanddicke wird nach außen angetragen.
+ */
+export type Vec2 = [number, number];
+export type Vec3 = [number, number, number];
+
+export interface Finish {
+  material: string;
+  color?: string;
+  /** Drehung des Musters in Grad (z. B. Verlegerichtung). */
+  rotation?: number;
+}
+
+export interface Wall {
+  id: string;
+  thickness: number;
+  /** Überschreibt die Wandoberfläche des Raums, z. B. für eine Akzentwand. */
+  finish?: Finish;
+}
+
+export type OpeningType = 'door' | 'window' | 'passage';
+
+export interface Opening {
+  id: string;
+  type: OpeningType;
+  wall: string;
+  /** Abstand der linken Kante vom linken Wandende, von innen gesehen. */
+  offset: number;
+  width: number;
+  height: number;
+  /** Unterkante über dem Boden. */
+  sill: number;
+  /** Tür: flush, panel, glass. Ohne Bedeutung bei Fenster und Durchgang. */
+  style: 'flush' | 'panel' | 'glass';
+  /** Flügelzahl bei Tür (1 oder 2) und Fenster (1 bis 6). */
+  leaves: number;
+  hinge: 'left' | 'right';
+  swing: 'in' | 'out';
+  /** Öffnungswinkel in Grad, 0 = geschlossen. */
+  open: number;
+  color: string;
+  frameColor: string;
+}
+
+export interface Slope {
+  /** Wand, an der die Schräge beginnt. */
+  wall: string;
+  kneeHeight: number;
+  /** Neigung in Grad gegen die Waagerechte. */
+  angle: number;
+}
+
+export interface Lamp {
+  on: boolean;
+  lumens: number;
+  kelvin: number;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  /** Innenecken im Uhrzeigersinn. walls[i] verläuft von points[i] zu points[i + 1]. */
+  points: Vec2[];
+  walls: Wall[];
+  height: number;
+  slopes: Slope[];
+  openings: Opening[];
+  floor: Finish;
+  wallFinish: Finish;
+  ceiling: Finish;
+  skirting: { height: number; color: string } | null;
+  lamp: Lamp;
+}
+
+export interface Daylight {
+  month: number;
+  day: number;
+  /** Ortszeit als Sonnenzeit, 0 bis 24. */
+  hour: number;
+  /** Bewölkung, 0 = klar, 1 = bedeckt. */
+  clouds: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  revision: number;
+  rooms: Room[];
+  site: {
+    latitude: number;
+    /** Kompassrichtung, in die die +y-Achse des Grundrisses zeigt. 0 = Norden, 90 = Osten. */
+    north: number;
+  };
+  daylight: Daylight;
+  /** Belichtungskorrektur in Blendenstufen, zusätzlich zur Automatik. */
+  exposure: number;
+}
+
+export function emptyProject(id: string, name: string): Project {
+  return {
+    id,
+    name,
+    revision: 0,
+    rooms: [],
+    site: { latitude: 50, north: 0 },
+    daylight: { month: 5, day: 15, hour: 10, clouds: 0.15 },
+    exposure: 0,
+  };
+}

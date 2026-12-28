@@ -1,0 +1,35 @@
+# Abhängigkeiten
+node_modules/
+
+# Erzeugte Dateien
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+# Texturen: mit "npm run textures" erzeugen
+public/textures/
+
+# Gespeicherte Projekte (private Raumdaten)
+data/
+
+# Umgebungsvariablen und Schlüssel
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs und temporäre Dateien
+*.log
+*.tmp
+.cache/
+
+# Lokale Werkzeug-Einstellungen
+.claude/*
+!.claude/launch.json
+.idea/
+.vscode/
+
+# Betriebssystem
+.DS_Store
+Thumbs.db
