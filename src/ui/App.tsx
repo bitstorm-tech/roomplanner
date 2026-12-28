@@ -154,6 +154,12 @@ const CLIENTS: [string, (url: string) => string][] = [
 function AgentDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), url = `${location.origin}/mcp`, [copied, setCopied] = useState('');
   useEffect(() => ref.current?.showModal(), []);
+  // Nach kurzer Bestätigung wieder das Kopieren-Symbol zeigen.
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(''), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
   return (
     <dialog ref={ref} aria-labelledby="agent-title" onClose={onClose} onClick={(e) => e.target === ref.current && ref.current?.close()}>
       <h2 id="agent-title">Agent verbinden</h2>
@@ -161,10 +167,17 @@ function AgentDialog({ onClose }: { onClose: () => void }) {
       {CLIENTS.map(([name, command]) => (
         <section key={name} className="client">
           <h3>{name}</h3>
-          <button aria-label={`Befehl für ${name} kopieren`} onClick={() => navigator.clipboard.writeText(command(url)).then(() => setCopied(name))}>{copied === name ? 'Kopiert' : 'Kopieren'}</button>
-          <pre>{command(url)}</pre>
+          <div className="command">
+            <pre>{command(url)}</pre>
+            <button className={copied === name ? 'copy done' : 'copy'} title={copied === name ? 'Kopiert' : 'Kopieren'} aria-label={`Befehl für ${name} kopieren`} onClick={() => navigator.clipboard.writeText(command(url)).then(() => setCopied(name))}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {copied === name ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" /></>}
+              </svg>
+            </button>
+          </div>
         </section>
       ))}
+      <span className="sr" role="status">{copied && `Befehl für ${copied} kopiert`}</span>
       <p className="small">Andere Clients: MCP unter <code>{url}</code>, REST unter <code>/api/openapi.json</code>, Anleitung unter <code>/llms.txt</code>.</p>
       <div className="row end"><button className="primary" onClick={() => ref.current?.close()}>Schließen</button></div>
     </dialog>
