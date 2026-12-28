@@ -28,9 +28,9 @@ export class ViewControls {
     el.addEventListener('pointermove', (e) => {
       if (!this.drag || !this.inside) return;
       const k = (this.camera.fov * Math.PI) / 180 / el.clientHeight;
-      // Waagerecht folgt der Blick der Maus: nach rechts ziehen heißt nach rechts sehen.
+      // Wie im 3D-Shooter folgt der Blick der Maus: nach rechts ziehen heißt nach rechts sehen, nach unten ziehen nach unten.
       this.yaw -= (e.clientX - this.drag.x) * k;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - this.drag.y) * k, -1.4, 1.4);
+      this.pitch = THREE.MathUtils.clamp(this.pitch - (e.clientY - this.drag.y) * k, -1.4, 1.4);
       this.drag = { x: e.clientX, y: e.clientY };
       this.aim();
     });
