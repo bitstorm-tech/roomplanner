@@ -6,7 +6,7 @@ dist/
 coverage/
 *.tsbuildinfo
 .vite/
-# Texturen: mit "npm run textures" erzeugen
+# Texturen: mit "bun run textures" erzeugen
 public/textures/
 
 # Gespeicherte Projekte (private Raumdaten)

@@ -5,23 +5,23 @@ Die Darstellung ist per Path-Tracing gerechnet (Three.js, WebGPU). Alles, was di
 
 ## Starten
 
-Voraussetzungen: Node 24 und ein Browser mit WebGPU (Chrome, Edge oder Safari 26).
+Voraussetzungen: [Bun](https://bun.com) ab 1.5 und ein Browser mit WebGPU (Chrome, Edge oder Safari 26).
 
 ```bash
-npm install
+bun install
 ```
 
 Einmalig die Oberflächentexturen erzeugen (dauert etwa eine halbe Minute, sie liegen nicht im Repository):
 
 ```bash
-npm run textures
+bun run textures
 ```
 
 ```bash
-npm run dev
+bun run dev
 ```
 
-Danach <http://localhost:4400> öffnen. Für den Betrieb ohne Entwicklungsmodus erst `npm run build`, dann `npm start`.
+Danach <http://localhost:4400> öffnen. Für den Betrieb ohne Entwicklungsmodus erst `bun run build`, dann `bun start`.
 
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
@@ -59,14 +59,14 @@ Wichtige Werkzeuge: `get_scene` liest den Stand, `create_room`, `add_opening` un
 | `server/` | HTTP, MCP, Speicherung, Render-Aufträge |
 | `src/render/` | Szene, Himmel und Sonne, Echtzeitansicht, Path-Tracing |
 | `src/ui/` | Oberfläche |
-| `scripts/textures.ts` | erzeugt die Oberflächentexturen (`npm run textures`) |
+| `scripts/textures.ts` | erzeugt die Oberflächentexturen (`bun run textures`) |
 
 Ein neuer Befehl in `shared/commands.ts` steht automatisch in MCP, REST, OpenAPI und `apply_batch` bereit.
 
 ```bash
-npm run typecheck
+bun run typecheck
 ```
 
 ```bash
-npm test
+bun test
 ```

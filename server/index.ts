@@ -1,6 +1,5 @@
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
@@ -13,7 +12,7 @@ import { handleMcp, jsonSchema } from './mcp.ts';
 import { Store } from './store.ts';
 import { createTools } from './tools.ts';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(import.meta.dir, '..');
 const port = Number(process.env.PORT ?? 4400);
 const production = process.env.NODE_ENV === 'production';
 const url = `http://localhost:${port}`;

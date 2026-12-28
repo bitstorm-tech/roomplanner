@@ -172,7 +172,8 @@ export function computeSky({ azimuth, elevation, clouds, width }: SkyRequest): S
         disc *= edge;
       }
       for (let c = 0; c < 3; c++) {
-        const v = rgb[c] + night[c];
+        // Das Restleuchten der Nacht kommt vom Himmel; die Landschaft wirft davon nur wenig zurück.
+        const v = rgb[c] + night[c] * (el < hill ? 0.05 : 1);
         b[k + c] = half(v);
         a[k + c] = disc > 0 ? half(v + discL[c] * disc) : b[k + c];
       }

@@ -2,15 +2,13 @@
  * Erzeugt alle Oberflächen (Farbe, Normalen, Rauheit) kachelbar in public/textures.
  * Höhen sind in Metern angegeben, damit das Relief dem realen Maßstab entspricht.
  */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { ROUGHNESS_MEAN, TEXTURE_MEAN } from '../shared/materials.ts';
 
-const OUT = path.resolve(import.meta.dirname, '../public/textures');
+const OUT = path.resolve(import.meta.dir, '../public/textures');
 const TAU = Math.PI * 2;
 const clamp = (v: number, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -249,7 +247,10 @@ else {
   const heavy = ['planks', 'concrete', 'herringbone', 'brick', 'brick-painted', 'tile-60'];
   const queue = selected.map(([name]) => name).sort((a, b) => Number(heavy.includes(b)) - Number(heavy.includes(a)) || heavy.indexOf(a) - heavy.indexOf(b));
   const worker = async () => {
-    for (let name = queue.shift(); name; name = queue.shift()) await promisify(execFile)(process.execPath, [import.meta.filename, name]).then((r) => process.stdout.write(r.stdout));
+    for (let name = queue.shift(); name; name = queue.shift()) {
+      const code = await Bun.spawn([process.execPath, import.meta.path, name], { stdout: 'inherit', stderr: 'inherit' }).exited;
+      if (code) throw new Error(`Textur "${name}" ist fehlgeschlagen (Code ${code}).`);
+    }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(5, os.availableParallelism() - 3)) }, worker));
 }

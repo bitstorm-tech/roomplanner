@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { emptyProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall } from '../shared/commands.ts';
 import { ceilingHeightAt, ceilingPieces, outerCorners, signedArea, sunPosition, wallFacing, wallFrame, wallHoles, wallTop } from '../shared/geometry.ts';

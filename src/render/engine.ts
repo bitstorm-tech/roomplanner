@@ -75,6 +75,7 @@ export class Engine {
   private raster!: THREE.RenderTarget;
   private traced!: THREE.RenderTarget;
   private meter!: THREE.RenderTarget;
+  private rawPreview!: THREE.RenderTarget;
   private quad = new THREE.QuadMesh(new THREE.NodeMaterial());
   private uA = texture(new THREE.Texture());
   private uB = texture(new THREE.Texture());
@@ -118,6 +119,8 @@ export class Engine {
     const hdr = (samples: number, depthBuffer: boolean) => new THREE.RenderTarget(4, 4, { type: THREE.HalfFloatType, samples, depthBuffer });
     this.raster = hdr(4, true);
     this.traced = hdr(0, false);
+    this.rawPreview = hdr(0, false);
+    this.rawPreview.setSize(384, 256);
     this.meter = new THREE.RenderTarget(48, 32, { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.uA = texture(this.raster.texture);
     this.uB = texture(this.traced.texture);
@@ -138,7 +141,7 @@ export class Engine {
     this.pt.maxBounces = 10;
     this.pt.filterGlossyFactor = 0.5;
     this.pt.transmissiveBackground = TRANSMISSIVE_BACKGROUND_ENVIRONMENT;
-    this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL: initUNetFromURL as any, auxWeightsUrl: weightsUrl }));
+    this.pt.setDenoiser(new OIDNDenoiser({ initUNetFromURL: this.loadDenoiser, auxWeightsUrl: weightsUrl }));
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
@@ -148,6 +151,31 @@ export class Engine {
     this.worker.onmessage = (e) => { this.skyJobs.get(e.data.id)?.(e.data); this.skyJobs.delete(e.data.id); };
     this.picking(canvas);
     void this.loop();
+  }
+
+  /**
+   * Das Netz erwartet mittlere Helligkeiten. In der Dämmerung sind die Werte tausendfach kleiner und
+   * blieben verrauscht, deshalb bekommt jeder Durchgang die gemessene Belichtung als Faktor mit.
+   */
+  private loadDenoiser = async (...args: Parameters<typeof initUNetFromURL>) => {
+    const net = await initUNetFromURL(...args);
+    type Inputs = Parameters<typeof net.tileExecute>[0];
+    return {
+      dispose: () => net.dispose(),
+      tileExecute: (inputs: Inputs) => {
+        let cancelled = false, abort: (() => void) | undefined;
+        void this.rawExposure().catch(() => 1).then((inputScale) => {
+          if (!cancelled) abort = net.tileExecute({ ...inputs, inputScale } as Inputs);
+        });
+        return () => { cancelled = true; abort?.(); };
+      },
+    };
+  };
+
+  /** Belichtung des noch nicht entrauschten Bildes. */
+  private async rawExposure(): Promise<number> {
+    this.pt.renderTo(this.rawPreview, { output: 'accumulated' });
+    return Math.min(1e6, Math.max(1e-3, (await this.measure(this.rawPreview.texture))[1]));
   }
 
   /** Belichten, Tonwertkurve wie bei einem Kamerabild, dann sRGB. */

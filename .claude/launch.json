@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "roomplanner",
-      "runtimeExecutable": "npm",
+      "runtimeExecutable": "bun",
       "runtimeArgs": ["run", "dev"],
       "port": 4400
     }
