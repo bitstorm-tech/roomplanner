@@ -145,16 +145,28 @@ function Status({ s, inside }: { s: RenderStatus; inside: boolean }) {
   return <div className="status"><span>{text}</span><i>{inside ? 'Ziehen: umsehen · W A S D: gehen' : 'Ziehen: drehen · Mausrad: Abstand'}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
 }
 
+const CLIENTS: [string, (url: string) => string][] = [
+  ['Claude Code', (url) => `claude mcp add --transport http roomplanner ${url}`],
+  ['Codex', (url) => `codex mcp add roomplanner --url ${url}`],
+  ['Antigravity', (url) => `agy mcp add --type http roomplanner ${url}`],
+];
+
 function AgentDialog({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null), cmd = `claude mcp add --transport http roomplanner ${location.origin}/mcp`, [copied, setCopied] = useState(false);
+  const ref = useRef<HTMLDialogElement>(null), url = `${location.origin}/mcp`, [copied, setCopied] = useState('');
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current?.close()}>
-      <h2>Agent verbinden</h2>
-      <p>Jeder MCP-fähige Agent kann alles, was du hier von Hand machst. Für Claude Code genügt dieser Befehl:</p>
-      <pre>{cmd}</pre>
-      <div className="row"><button className="primary" onClick={() => navigator.clipboard.writeText(cmd).then(() => setCopied(true))}>{copied ? 'Kopiert' : 'Befehl kopieren'}</button><button onClick={() => ref.current?.close()}>Schließen</button></div>
-      <p className="small">Andere Clients: MCP unter <code>{location.origin}/mcp</code>, REST unter <code>/api/openapi.json</code>, Anleitung unter <code>/llms.txt</code>.</p>
+    <dialog ref={ref} aria-labelledby="agent-title" onClose={onClose} onClick={(e) => e.target === ref.current && ref.current?.close()}>
+      <h2 id="agent-title">Agent verbinden</h2>
+      <p>Jeder MCP-fähige Agent kann alles, was du hier von Hand machst. Führe den passenden Befehl einmal im Terminal aus:</p>
+      {CLIENTS.map(([name, command]) => (
+        <section key={name} className="client">
+          <h3>{name}</h3>
+          <button aria-label={`Befehl für ${name} kopieren`} onClick={() => navigator.clipboard.writeText(command(url)).then(() => setCopied(name))}>{copied === name ? 'Kopiert' : 'Kopieren'}</button>
+          <pre>{command(url)}</pre>
+        </section>
+      ))}
+      <p className="small">Andere Clients: MCP unter <code>{url}</code>, REST unter <code>/api/openapi.json</code>, Anleitung unter <code>/llms.txt</code>.</p>
+      <div className="row end"><button className="primary" onClick={() => ref.current?.close()}>Schließen</button></div>
     </dialog>
   );
 }

@@ -32,8 +32,22 @@ Der Server nimmt nur Verbindungen vom eigenen Rechner an.
 
 ## Agenten anbinden
 
+Claude Code:
+
 ```bash
 claude mcp add --transport http roomplanner http://localhost:4400/mcp
+```
+
+Codex:
+
+```bash
+codex mcp add roomplanner --url http://localhost:4400/mcp
+```
+
+Antigravity:
+
+```bash
+agy mcp add --type http roomplanner http://localhost:4400/mcp
 ```
 
 | Zugang | Adresse |

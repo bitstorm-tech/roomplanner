@@ -83,10 +83,14 @@ section h3 { margin-bottom: 2px; }
 .plan text { text-anchor: middle; dominant-baseline: middle; pointer-events: none; fill: var(--soft); }
 .p-label .name { font-weight: 600; fill: var(--ink); }
 
-dialog { border: 1px solid var(--line); border-radius: 8px; padding: 22px; max-width: 540px; color: var(--ink); }
+dialog { border: 1px solid var(--line); border-radius: 8px; padding: 22px; max-width: 620px; color: var(--ink); }
 dialog::backdrop { background: rgb(29 42 51 / 0.4); }
 dialog p { margin: 8px 0 12px; }
 dialog pre { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 10px; white-space: pre-wrap; word-break: break-all; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+dialog .client { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; padding: 0; border: 0; margin: 0 0 14px; }
+dialog .client h3 { margin: 0; }
+dialog .client pre { grid-column: 1 / -1; margin: 0; }
+dialog .end { justify-content: flex-end; margin-top: 16px; }
 dialog .small { color: var(--soft); font-size: 12px; margin: 14px 0 0; }
 
 @media (max-width: 900px) {
