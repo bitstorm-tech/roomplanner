@@ -57,6 +57,8 @@ export class Engine {
   private pt!: WebGPUPathTracer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(60, 1, 0.03, 400);
+  /** Maus eingefangen oder wieder frei. */
+  onLock: (locked: boolean) => void = () => {};
   private controls!: ViewControls;
   private built: BuiltScene | null = null;
   private project: Project | null = null;
@@ -150,6 +152,7 @@ export class Engine {
     this.sun.shadow.normalBias = 0.008;
     this.scene.add(this.sun, this.sun.target, this.bounce);
     this.controls = new ViewControls(this.camera, canvas);
+    this.controls.onLock = (locked) => this.onLock(locked);
     this.worker.onmessage = (e) => { this.skyJobs.get(e.data.id)?.(e.data); this.skyJobs.delete(e.data.id); };
     this.picking(canvas);
     this.ready = true;
@@ -546,9 +549,11 @@ export class Engine {
     el.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || !this.built) return;
       const b = el.getBoundingClientRect(), ray = new THREE.Raycaster();
-      ray.setFromCamera(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
+      // Bei eingefangener Maus zählt das Fadenkreuz in der Bildmitte.
+      ray.setFromCamera(this.controls.locked ? new THREE.Vector2() : new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
       const hit = ray.intersectObject(this.built.root, true).find((h) => h.object.userData.room && (h.object.visible || h.object.userData.opening));
       this.onPick(hit ? (hit.object.userData as { room: string; wall?: string; opening?: string }) : null);
+      if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
     });
   }
 
@@ -599,6 +604,7 @@ export class Engine {
   dispose() {
     this.disposed = true;
     this.worker.terminate();
+    this.controls?.dispose();
     if (this.renderer) { this.pt.dispose(); this.renderer.dispose(); }
   }
 

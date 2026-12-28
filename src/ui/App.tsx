@@ -14,7 +14,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
-  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false);
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity);
   const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
@@ -33,6 +33,7 @@ export function App() {
     engine.current = e;
     if (import.meta.env.DEV) Object.assign(window, { engine: e });
     e.onStatus = setStatus;
+    e.onLock = (on) => { unlockedAt.current = on ? Infinity : performance.now(); setLocked(on); };
     e.onPick = (h) => setSelection(h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
     ready.current = e.init(canvas.current!).then(() => e);
     const apply = (s: Snapshot) => {
@@ -63,7 +64,8 @@ export function App() {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input, select, textarea')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void run(e.shiftKey ? 'redo' : 'undo'); }
-      if (e.key === 'Escape') setSelection({});
+      // Das Esc, das die eingefangene Maus freigibt, soll die Auswahl nicht aufheben.
+      if (e.key === 'Escape' && e.timeStamp - unlockedAt.current > 300) setSelection({});
       if ((e.key === 'Delete' || e.key === 'Backspace') && selection.opening) { e.preventDefault(); void run('delete_opening', { opening: selection.opening }).then(() => setSelection({})); }
     };
     window.addEventListener('keydown', key);
@@ -125,7 +127,8 @@ export function App() {
           <button disabled={!project?.rooms.length || status.phase === 'job'} onClick={save}>Bild speichern</button>
         </div>
         </div>
-        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <Status s={status} inside={mode === 'room'} />}
+        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <Status s={status} inside={mode === 'room'} locked={locked} />}
+        {locked && <div className="crosshair" aria-hidden="true" />}
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
 
@@ -146,9 +149,10 @@ function Slider({ value, label, onCommit, ...p }: { value: number; label: string
   return <input type="range" aria-label={label} value={v} {...p} onChange={(e) => setV(Number(e.target.value))} />;
 }
 
-function Status({ s, inside }: { s: RenderStatus; inside: boolean }) {
+function Status({ s, inside, locked }: { s: RenderStatus; inside: boolean; locked: boolean }) {
   const text = s.phase === 'loading' || s.phase === 'compiling' ? 'Foto wird vorbereitet' : s.phase === 'job' ? 'Bild wird gerendert' : s.phase === 'rendering' ? 'Foto wird feiner' : s.phase === 'done' ? 'Foto fertig' : 'Echtzeit';
-  return <div className="status"><span>{text}</span><i>{inside ? 'Ziehen: umsehen · W A S D: gehen' : 'Ziehen: drehen · Mausrad: Abstand'}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
+  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: auswählen · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
+  return <div className="status"><span>{text}</span><i>{help}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
 }
 
 const CLIENTS: [string, (url: string) => string][] = [

@@ -5,6 +5,9 @@ import type { Project, Vec2 } from '../../shared/model.ts';
 import { ceilingHeightAt, distanceToSegment, pointInPolygon } from '../../shared/geometry.ts';
 import { toWorld } from './build.ts';
 
+/** Drehung je Mauszähler bei eingefangener Maus, im Bogenmaß. */
+const LOOK = 0.002;
+
 /** Innen: umsehen und gehen. Außen: um das Modell kreisen. */
 export class ViewControls {
   camera: THREE.PerspectiveCamera;
@@ -17,6 +20,7 @@ export class ViewControls {
   private last = new THREE.Matrix4();
   private project: Project | null = null;
   private drag: { x: number; y: number } | null = null;
+  onLock: (locked: boolean) => void = () => {};
 
   constructor(camera: THREE.PerspectiveCamera, el: HTMLElement) {
     this.camera = camera;
@@ -24,16 +28,16 @@ export class ViewControls {
     this.orbit = new OrbitControls(camera, el);
     this.orbit.maxPolarAngle = Math.PI * 0.47;
     this.orbit.enabled = false;
-    el.addEventListener('pointerdown', (e) => { if (this.inside && e.button === 0) { this.drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
+    el.addEventListener('pointerdown', (e) => { if (this.inside && e.button === 0 && !this.locked) { this.drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
     el.addEventListener('pointermove', (e) => {
-      if (!this.drag || !this.inside) return;
+      if (!this.inside) return;
+      if (this.locked) return this.look(e.movementX * LOOK, e.movementY * LOOK);
+      if (!this.drag) return;
       const k = (this.camera.fov * Math.PI) / 180 / el.clientHeight;
-      // Wie im 3D-Shooter folgt der Blick der Maus: nach rechts ziehen heißt nach rechts sehen, nach unten ziehen nach unten.
-      this.yaw -= (e.clientX - this.drag.x) * k;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - (e.clientY - this.drag.y) * k, -1.4, 1.4);
+      this.look((e.clientX - this.drag.x) * k, (e.clientY - this.drag.y) * k);
       this.drag = { x: e.clientX, y: e.clientY };
-      this.aim();
     });
+    document.addEventListener('pointerlockchange', this.lockChange);
     const end = () => { this.drag = null; };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
@@ -43,7 +47,37 @@ export class ViewControls {
     window.addEventListener('blur', () => this.keys.clear());
   }
 
-  setProject(p: Project) { this.project = p; }
+  setProject(p: Project) {
+    this.project = p;
+    if (!p.rooms.length) this.release();
+  }
+
+  /** Maus eingefangen: umsehen ohne gedrückte Taste. */
+  get locked() { return document.pointerLockElement === this.el; }
+
+  /** Fängt die Maus ein. Lehnt der Browser ab, etwa direkt nach Esc, bleibt es beim Ziehen. */
+  capture() {
+    if (this.inside && !this.locked) void Promise.resolve(this.el.requestPointerLock?.()).catch(() => {});
+  }
+
+  release() { if (this.locked) document.exitPointerLock(); }
+
+  dispose() {
+    this.release();
+    document.removeEventListener('pointerlockchange', this.lockChange);
+  }
+
+  private lockChange = () => {
+    this.drag = null;
+    this.onLock(this.locked);
+  };
+
+  /** Wie im 3D-Shooter folgt der Blick der Maus: nach rechts heißt nach rechts sehen, nach unten nach unten. */
+  private look(x: number, y: number) {
+    this.yaw -= x;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - y, -1.4, 1.4);
+    this.aim();
+  }
 
   setPose(pose: CameraPose) {
     applyPose(this.camera, pose);
@@ -56,6 +90,7 @@ export class ViewControls {
       this.pitch = Math.asin(d.y);
       this.aim();
     } else {
+      this.release();
       this.orbit.target.set(...toWorld([pose.target[0], pose.target[1]], pose.target[2]));
       this.orbit.update();
     }
