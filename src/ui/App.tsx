@@ -150,7 +150,7 @@ function Slider({ value, label, onCommit, ...p }: { value: number; label: string
 }
 
 function Status({ s, inside, locked }: { s: RenderStatus; inside: boolean; locked: boolean }) {
-  const text = s.phase === 'loading' || s.phase === 'compiling' ? 'Foto wird vorbereitet' : s.phase === 'job' ? 'Bild wird gerendert' : s.phase === 'rendering' ? 'Foto wird feiner' : s.phase === 'done' ? 'Foto fertig' : 'Echtzeit';
+  const text = s.phase === 'loading' || s.phase === 'compiling' ? 'Foto wird vorbereitet' : s.phase === 'job' ? 'Bild wird gerendert' : s.phase === 'rendering' ? `Foto wird feiner (Stufe ${s.stage} von ${s.stages})` : s.phase === 'done' ? 'Foto fertig' : 'Echtzeit';
   const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: auswählen · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
   return <div className="status"><span>{text}</span><i>{help}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
 }

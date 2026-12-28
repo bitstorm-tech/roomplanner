@@ -35,6 +35,12 @@ const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
 
 /** Stufen des Live-Bildes: nach jeder Stufe wird entrauscht und angezeigt. */
 const STAGES = [{ samples: 12, scale: 0.67 }, { samples: 48, scale: 0.67 }, { samples: 160, scale: 1 }, { samples: 600, scale: 1 }];
+/** Rechenaufwand eines Durchgangs, gemessen an einem in voller Auflösung. */
+const cost = (i: number) => STAGES[i].scale ** 2;
+/** Aufwand, der vor dem ersten Durchgang einer Stufe schon verworfen ist: Bei neuer Auflösung beginnt die Zählung von vorn. */
+const SPENT = STAGES.reduce<number[]>((a, s, i) => [...a, !i ? 0 : s.scale === STAGES[i - 1].scale ? a[i - 1] : a[i - 1] + STAGES[i - 1].samples * cost(i - 1)], []);
+const progressAt = (i: number, samples: number) => SPENT[i] + Math.min(samples, STAGES[i].samples) * cost(i);
+const TOTAL = progressAt(STAGES.length - 1, Infinity);
 const STILL_DELAY = 220;
 
 type V3 = [number, number, number];
@@ -42,8 +48,12 @@ type V3 = [number, number, number];
 export interface RenderStatus {
   mode: 'live' | 'photo';
   phase: 'idle' | 'loading' | 'compiling' | 'rendering' | 'done' | 'job';
+  /** Fortschritt bis `target`; beim Live-Foto über alle Stufen hinweg und nach Rechenaufwand gewichtet. */
   samples: number;
   target: number;
+  /** Laufende Stufe des Live-Fotos, ab 1 gezählt. */
+  stage?: number;
+  stages?: number;
 }
 
 export interface Job { id: string; pose: CameraPose; width: number; height: number; samples: number; cutaway: boolean }
@@ -473,7 +483,6 @@ export class Engine {
     if (this.stage >= STAGES.length) return;
     this.pt.renderSample();
     if (this.pt.compiling) return this.report({ mode: 'photo', phase: 'compiling', samples: 0, target: 0 });
-    const avg = Math.round((this.pt as any)._lastSampleCounts?.avg ?? 0);
     if (this.pt.complete) {
       this.pt.renderTo(this.traced, { resize: true });
       this.tracedReady = true;
@@ -484,7 +493,9 @@ export class Engine {
       }
       this.enterStage(this.stage + 1);
     }
-    this.report({ mode: 'photo', phase: 'rendering', samples: Math.min(avg, STAGES[this.stage].samples), target: STAGES[this.stage].samples });
+    // Erst hier lesen: Ein Stufenwechsel mit neuer Auflösung setzt die Zählung zurück.
+    const avg = Math.round((this.pt as any)._lastSampleCounts?.avg ?? 0);
+    this.report({ mode: 'photo', phase: 'rendering', samples: progressAt(this.stage, avg), target: TOTAL, stage: this.stage + 1, stages: STAGES.length });
   }
 
   /** Misst nacheinander; während einer Messung eintreffende Wünsche werden nachgeholt. */
