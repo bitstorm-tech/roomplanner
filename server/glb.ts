@@ -4,12 +4,14 @@ import type { Vec3 } from '../shared/model.ts';
 import { round } from '../shared/geometry.ts';
 
 export const MAX_BYTES = 60_000_000, MAX_TRIANGLES = 500_000, MAX_TEXTURE = 4096;
-/** Größe der Indextypen in Byte. */
-const INDEX_BYTES: Record<number, number> = { 5121: 1, 5123: 2, 5125: 4 };
+/** Obergrenzen für Listen in der Datei; echte Möbel bleiben weit darunter. */
+const MAX_ITEMS = 10_000, MAX_IMAGES = 32;
+const COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 /** Zulässige Abweichung von Maßen und Nullpunkt in Metern. */
 const TOLERANCE = 0.01, ORIGIN = 0.005;
 /** Erweiterungen, die der Renderer ohne Zusatzdateien versteht. */
-const SUPPORTED = /^(KHR_materials_\w+|KHR_texture_transform|EXT_texture_webp)$/;
+const SUPPORTED = /^(KHR_materials_\w+|KHR_texture_transform|KHR_lights_punctual|EXT_texture_webp)$/;
 
 export interface GlbInfo {
   size: Vec3;
@@ -55,16 +57,87 @@ function parse(file: Buffer): { json: any; bin: Buffer } {
   return { json, bin: bin ?? Buffer.alloc(0) };
 }
 
+const whole = (v: unknown, least = 0): v is number => Number.isSafeInteger(v) && (v as number) >= least;
+
+/**
+ * Prüft den gesamten Aufbau der Datei, auch Teile, die keine Szene verwendet. Alles Weitere, hier wie im Browser,
+ * darf sich danach auf gültige Verweise, Zähler und Datenbereiche verlassen.
+ */
+function checkStructure(json: any, bin: Buffer) {
+  const broken = (what: string) => invalid(`Die GLB-Datei ist beschädigt (${what}).`, 'Mit den Standardeinstellungen des Blender-Exports erneut exportieren.');
+  const need = (ok: unknown, what: string) => { if (!ok) throw broken(what); };
+  const object = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const list = (name: string, max = MAX_ITEMS): any[] => {
+    const v = json[name] ?? [];
+    need(Array.isArray(v) && v.length <= max && v.every(object), name);
+    return v;
+  };
+  const numbers = (v: unknown, n: number) => v === undefined || (Array.isArray(v) && v.length === n && v.every((x) => Number.isFinite(x)));
+
+  const extensions = [json.extensionsUsed ?? [], json.extensionsRequired ?? []];
+  need(extensions.every((e) => Array.isArray(e) && e.every((x) => typeof x === 'string')), 'extensions');
+  const foreign = [...new Set(extensions.flat() as string[])].filter((e) => !SUPPORTED.test(e));
+  if (foreign.length) throw invalid(`Nicht unterstützte Erweiterungen: ${foreign.slice(0, 5).join(', ')}.`, 'Ohne Draco- oder Meshopt-Kompression und ohne Instanzen exportieren.');
+
+  const buffers = list('buffers'), views = list('bufferViews'), accessors = list('accessors'), images = list('images', MAX_IMAGES), textures = list('textures'), materials = list('materials'), meshes = list('meshes'), nodes = list('nodes'), scenes = list('scenes');
+  const ref = (v: unknown, target: any[]) => whole(v) && v < target.length;
+  if (buffers.some((b) => b.uri !== undefined) || images.some((i) => i.uri !== undefined || i.bufferView === undefined)) throw invalid('Das Modell verweist auf andere Dateien.', "Alles in eine Datei einbetten: export_format='GLB'.");
+  need(buffers.length <= 1, 'buffers');
+  // Der Browser zeigt nur eine Szene; weitere blieben ungeprüft.
+  if (scenes.length > 1 || (json.scene ?? 0) !== 0) throw invalid('Die Datei enthält mehrere Szenen.', 'Nur die Szene mit dem Möbel exportieren: use_active_scene=True.');
+
+  for (const v of views) {
+    need(v.buffer === 0 && whole(v.byteOffset ?? 0) && whole(v.byteLength, 1) && (v.byteOffset ?? 0) + v.byteLength <= bin.length, 'bufferViews');
+    need(v.byteStride === undefined || (whole(v.byteStride, 4) && v.byteStride <= 252 && v.byteStride % 4 === 0), 'bufferViews');
+    need(!v.extensions, 'bufferViews');
+  }
+  for (const a of accessors) {
+    const bytes = COMPONENT_BYTES[a.componentType] * COMPONENTS[a.type], view = ref(a.bufferView, views) ? views[a.bufferView] : null;
+    need(view && !a.sparse && bytes > 0 && whole(a.count, 1) && whole(a.byteOffset ?? 0), 'accessors');
+    need((view.byteStride ?? bytes) >= bytes && (a.byteOffset ?? 0) + (view.byteStride ?? bytes) * (a.count - 1) + bytes <= view.byteLength, 'accessors');
+  }
+  for (const i of images) need(ref(i.bufferView, views), 'images');
+  for (const t of textures) need((t.source === undefined || ref(t.source, images)) && (t.extensions?.EXT_texture_webp === undefined || ref(t.extensions.EXT_texture_webp.source, images)), 'textures');
+  let primitives = 0;
+  for (const m of meshes) {
+    need(Array.isArray(m.primitives) && m.primitives.every(object), 'meshes');
+    need((primitives += m.primitives.length) <= MAX_ITEMS, 'meshes');
+    for (const p of m.primitives) {
+      need(!p.extensions && whole(p.mode ?? 4) && (p.mode ?? 4) <= 6 && object(p.attributes) && (p.material === undefined || ref(p.material, materials)), 'primitives');
+      if (p.mode >= 5) throw invalid('Das Modell enthält Dreiecksstreifen.', 'Als einzelne Dreiecke exportieren, wie es der Blender-Export von sich aus tut.');
+      if (p.targets) throw invalid('Das Modell enthält Shape Keys.', 'Vor dem Export anwenden und entfernen.');
+      need(ref(p.attributes.POSITION, accessors) && Object.values(p.attributes).every((v) => ref(v, accessors)), 'attributes');
+      const position = accessors[p.attributes.POSITION];
+      need(position.componentType === 5126 && position.type === 'VEC3' && Object.values(p.attributes).every((v) => accessors[v as number].count === position.count), 'attributes');
+      if (p.indices !== undefined) need(ref(p.indices, accessors) && accessors[p.indices].type === 'SCALAR' && [5121, 5123, 5125].includes(accessors[p.indices].componentType), 'indices');
+      if ((p.mode ?? 4) === 4) need((accessors[p.indices] ?? position).count % 3 === 0, 'indices');
+    }
+  }
+  for (const n of nodes) {
+    need((n.mesh === undefined || ref(n.mesh, meshes)) && (n.children === undefined || (Array.isArray(n.children) && n.children.every((c: unknown) => ref(c, nodes)))), 'nodes');
+    need(numbers(n.matrix, 16) && numbers(n.translation, 3) && numbers(n.rotation, 4) && numbers(n.scale, 3), 'nodes');
+    need(!n.extensions || (object(n.extensions) && Object.keys(n.extensions).every((e) => e === 'KHR_lights_punctual')), 'nodes');
+  }
+  for (const s of scenes) need(s.nodes === undefined || (Array.isArray(s.nodes) && s.nodes.every((c: unknown) => ref(c, nodes))), 'scenes');
+}
+
 /**
  * Prüft ein Modell vollständig und nennt alle Mängel auf einmal, damit ein Agent sie in einem Durchgang beheben kann.
  * glTF: y nach oben, Vorderseite nach +z. Aus Blender mit "+Y Up" exportiert entspricht das der Vorderseite nach -y.
  */
 export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo> {
+  try {
+    return await inspect(file, expected);
+  } catch (e) {
+    // Was trotz Strukturprüfung nicht lesbar ist, liegt an der Datei, nicht am Server.
+    throw e instanceof CommandError ? e : invalid('Die GLB-Datei ist beschädigt.');
+  }
+}
+
+async function inspect(file: Buffer, expected: Vec3): Promise<GlbInfo> {
   if (file.length > MAX_BYTES) throw invalid(`Die Datei ist ${round(file.length / 1e6, 1)} MB groß, erlaubt sind ${MAX_BYTES / 1e6} MB.`, 'Texturen verkleinern oder als JPEG einbetten.');
   const { json, bin } = parse(file), problems: string[] = [], warnings: string[] = [];
-  const extensions = ((json.extensionsRequired ?? []) as string[]).filter((e) => !SUPPORTED.test(e));
-  if (extensions.length) throw invalid(`Nicht unterstützte Erweiterungen: ${extensions.join(', ')}.`, 'Ohne Draco- oder Meshopt-Kompression exportieren.');
-  if ((json.buffers ?? []).some((b: any) => b.uri) || (json.images ?? []).some((i: any) => i.bufferView === undefined)) throw invalid('Das Modell verweist auf andere Dateien.', "Alles in eine Datei einbetten: export_format='GLB'.");
+  checkStructure(json, bin);
   if (json.skins?.length) problems.push('Das Modell enthält ein Skelett (Armature). Vor dem Export anwenden und entfernen.');
   if (json.animations?.length) warnings.push('Animationen werden nicht abgespielt.');
   if (json.extensions?.KHR_lights_punctual || json.cameras?.length) warnings.push('Lichter und Kameras im Modell werden nicht verwendet.');
@@ -72,34 +145,30 @@ export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo>
   // Hülle aus den tatsächlichen Eckpunkten, nicht aus gedrehten Hüllquadern.
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], used = new Set<number>();
   let triangles = 0, vertices = 0;
-  const reached = new Set<number>(), whole = (v: unknown, least = 0) => Number.isSafeInteger(v) && (v as number) >= least;
+  const reached = new Set<number>();
+  let drawn = 0;
   const flaws = { material: new Set<string>(), normal: new Set<string>(), uv: new Set<string>(), mode: new Set<string>() };
   const textured = (m: any) => m && (m.pbrMetallicRoughness?.baseColorTexture || m.pbrMetallicRoughness?.metallicRoughnessTexture || m.normalTexture);
   const visit = (index: number, parent: Mat, depth: number) => {
-    const node = json.nodes?.[index];
+    const node = json.nodes[index];
     // Jeder Knoten darf nur einmal vorkommen; sonst wüchse der Aufwand mit der Tiefe exponentiell.
-    if (!node || depth > 64 || reached.has(index)) throw invalid('Die Objekthierarchie der GLB-Datei ist beschädigt.');
+    if (depth > 64 || reached.has(index)) throw invalid('Die Objekthierarchie der GLB-Datei ist beschädigt.');
     reached.add(index);
     const m = multiply(parent, localMatrix(node)), mesh = json.meshes?.[node.mesh], name = String(node.name ?? mesh?.name ?? `Objekt ${index}`);
     for (const p of mesh?.primitives ?? []) {
-      const a = json.accessors?.[p.attributes?.POSITION], view = json.bufferViews?.[a?.bufferView];
-      const mode = p.mode ?? 4;
-      if (mode === 5 || mode === 6) throw invalid(`"${name}" besteht aus Dreiecksstreifen.`, 'Als einzelne Dreiecke exportieren, wie es der Blender-Export von sich aus tut.');
-      if (mode !== 4) { flaws.mode.add(name); continue; }
-      if (!a || !view || a.componentType !== 5126 || a.type !== 'VEC3' || a.sparse) throw invalid(`"${name}" hat keine lesbaren Eckpunkte.`, 'Mit den Standardeinstellungen des Blender-Exports erneut exportieren.');
-      const start = (view.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = view.byteStride ?? 12;
-      if (!whole(a.count, 1) || !whole(start) || !whole(stride, 12) || stride > 252) throw invalid('Die GLB-Datei ist beschädigt.');
-      let corners = a.count;
-      if (p.indices !== undefined) {
-        const x = json.accessors[p.indices], v = json.bufferViews?.[x?.bufferView], from = (v?.byteOffset ?? 0) + (x?.byteOffset ?? 0), bytes = INDEX_BYTES[x?.componentType];
-        if (!v || !bytes || x.sparse || !whole(x.count, 1) || !whole(from) || from + x.count * bytes > bin.length) throw invalid(`"${name}" hat keine lesbaren Flächen.`);
-        corners = x.count;
-      }
-      // Grenzen vor dem Lesen prüfen, nicht erst danach.
+      const mode = p.mode ?? 4, a = json.accessors[p.attributes.POSITION], view = json.bufferViews[a.bufferView];
+      // Dasselbe Netz darf mehrfach vorkommen; begrenzt wird, was insgesamt gezeichnet wird, und zwar vor dem Lesen.
+      if (++drawn > MAX_ITEMS) throw invalid(`Das Modell besteht aus mehr als ${MAX_ITEMS} Einzelteilen.`, 'Bauteile mit gleichem Material zusammenfassen.');
+      if (mode < 4) { flaws.mode.add(name); continue; }
+      const x = json.accessors[p.indices], corners = x?.count ?? a.count;
       triangles += corners / 3;
       vertices += a.count;
       if (triangles > MAX_TRIANGLES || vertices > MAX_TRIANGLES * 3) throw invalid(`Das Modell hat mehr als ${MAX_TRIANGLES} Dreiecke.`, 'Weniger Segmente bei Rundungen verwenden.');
-      if (start + stride * (a.count - 1) + 12 > bin.length) throw invalid('Die GLB-Datei ist beschädigt.');
+      if (x) {
+        const v = json.bufferViews[x.bufferView], bytes = COMPONENT_BYTES[x.componentType], from = (v.byteOffset ?? 0) + (x.byteOffset ?? 0), step = v.byteStride ?? bytes;
+        for (let i = 0; i < x.count; i++) if (bin.readUIntLE(from + i * step, bytes) >= a.count) throw invalid(`"${name}" hat keine lesbaren Flächen.`);
+      }
+      const start = (view.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = view.byteStride ?? 12;
       for (let i = 0; i < a.count; i++) {
         const o = start + i * stride, x = bin.readFloatLE(o), y = bin.readFloatLE(o + 4), z = bin.readFloatLE(o + 8);
         for (let k = 0; k < 3; k++) {
@@ -115,7 +184,7 @@ export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo>
     }
     for (const c of node.children ?? []) visit(c, m, depth + 1);
   };
-  for (const n of json.scenes?.[json.scene ?? 0]?.nodes ?? []) visit(n, IDENTITY, 0);
+  for (const n of json.scenes?.[0]?.nodes ?? []) visit(n, IDENTITY, 0);
   if (!triangles || ![...min, ...max].every(Number.isFinite)) throw invalid('Das Modell enthält keine Flächen.', 'Prüfen, ob beim Export alle Objekte sichtbar bzw. ausgewählt waren.');
 
   const names = (s: Set<string>) => [...s].slice(0, 5).map((x) => `"${x}"`).join(', ') + (s.size > 5 ? ` und ${s.size - 5} weitere` : '');

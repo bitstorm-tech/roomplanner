@@ -114,9 +114,20 @@ describe('Import', () => {
     const box = [{ min: [-0.5, -0.6, 0], max: [0.5, 0, 2] }], message = async (change: (j: any) => void) => (await failure(add({}, glb(box, change)))).message;
     // Endlosschleife über einen Zähler ohne Daten dahinter
     expect(await message((j) => { j.bufferViews[0].byteStride = 0; j.accessors[0].count = 1e15; })).toContain('beschädigt');
-    expect(await message((j) => { j.accessors[0].count = 1e9; })).toContain('mehr als 500000');
+    expect(await message((j) => { j.accessors[0].count = 1e9; })).toContain('beschädigt');
     // 2^40 Besuche ohne die Regel "ein Knoten, ein Elternteil"
     expect(await message((j) => { j.nodes = Array.from({ length: 41 }, (_, i) => (i < 40 ? { children: [i + 1, i + 1] } : { mesh: 0 })); })).toContain('Objekthierarchie');
+    // Als Liste verkleidete Verweise umgehen die Merkliste besuchter Knoten nicht
+    expect(await message((j) => { j.nodes = Array.from({ length: 41 }, (_, i) => (i < 40 ? { children: [[i + 1], [i + 1]] } : { mesh: 0 })); })).toContain('nodes');
+    // Ein kleines Netz, tausendfach gezeichnet, zählt tausendfach
+    expect(await message((j) => { j.meshes[0].primitives = Array(5000).fill({ ...j.meshes[0].primitives[0], mode: 1 }); j.nodes = Array(3).fill({ mesh: 0 }); j.scenes[0].nodes = [0, 1, 2]; })).toContain('Einzelteilen');
+    // Auch Unbenutztes und Nebenattribute müssen stimmen
+    expect(await message((j) => { j.accessors.push({ bufferView: 0, componentType: 5126, count: 1e9, type: 'VEC3' }); })).toContain('accessors');
+    expect(await message((j) => { j.accessors.push({ ...j.accessors[0], count: 3 }); j.meshes[0].primitives[0].attributes.NORMAL = 1; })).toContain('attributes');
+    expect(await message((j) => { j.scenes.push({ nodes: [0] }); })).toContain('mehrere Szenen');
+    expect(await message((j) => { j.nodes[0].extensions = { EXT_mesh_gpu_instancing: {} }; })).toContain('nodes');
+    expect(await message((j) => { j.extensionsUsed = ['EXT_mesh_gpu_instancing']; })).toContain('Nicht unterstützte');
+    expect(await message((j) => { j.meshes = 'kaputt'; })).toContain('meshes');
     for (const mode of [5, 6]) expect(await message((j) => { j.meshes[0].primitives.push({ ...j.meshes[0].primitives[0], mode }); })).toContain('Dreiecksstreifen');
     // Zweiter JSON-Abschnitt und angehängte Daten
     const good = cabinet(), chunk = good.subarray(12, 20 + good.readUInt32LE(12)), twice = Buffer.concat([good, chunk]);
