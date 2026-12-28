@@ -20,6 +20,7 @@ export class ViewControls {
   private last = new THREE.Matrix4();
   private project: Project | null = null;
   private drag: { x: number; y: number } | null = null;
+  private frozen = false;
   onLock: (locked: boolean) => void = () => {};
 
   constructor(camera: THREE.PerspectiveCamera, el: HTMLElement) {
@@ -28,9 +29,9 @@ export class ViewControls {
     this.orbit = new OrbitControls(camera, el);
     this.orbit.maxPolarAngle = Math.PI * 0.47;
     this.orbit.enabled = false;
-    el.addEventListener('pointerdown', (e) => { if (this.inside && e.button === 0 && !this.locked) { this.drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
+    el.addEventListener('pointerdown', (e) => { if (this.inside && e.button === 0 && !this.locked && !this.frozen) { this.drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); } });
     el.addEventListener('pointermove', (e) => {
-      if (!this.inside) return;
+      if (!this.inside || this.frozen) return;
       if (this.locked) return this.look(e.movementX * LOOK, e.movementY * LOOK);
       if (!this.drag) return;
       const k = (this.camera.fov * Math.PI) / 180 / el.clientHeight;
@@ -41,8 +42,8 @@ export class ViewControls {
     const end = () => { this.drag = null; };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
-    el.addEventListener('wheel', (e) => { if (this.inside) { e.preventDefault(); this.walk(-e.deltaY * 0.002, 0); } }, { passive: false });
-    el.addEventListener('keydown', (e) => { if (/^(Key[WASDQE]|Arrow\w+)$/.test(e.code)) { this.keys.add(e.code); e.preventDefault(); } });
+    el.addEventListener('wheel', (e) => { if (this.inside) { e.preventDefault(); if (!this.frozen) this.walk(-e.deltaY * 0.002, 0); } }, { passive: false });
+    el.addEventListener('keydown', (e) => { if (/^(Key[WASDQE]|Arrow\w+)$/.test(e.code)) { if (!this.frozen) this.keys.add(e.code); e.preventDefault(); } });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
   }
@@ -57,7 +58,17 @@ export class ViewControls {
 
   /** Fängt die Maus ein. Lehnt der Browser ab, etwa direkt nach Esc, bleibt es beim Ziehen. */
   capture() {
-    if (this.inside && !this.locked) void Promise.resolve(this.el.requestPointerLock?.()).catch(() => {});
+    if (this.inside && !this.locked && !this.frozen) void Promise.resolve(this.el.requestPointerLock?.()).catch(() => {});
+  }
+
+  /** Hält die Kamera fest, solange ein Foto berechnet wird. */
+  freeze(on: boolean) {
+    this.frozen = on;
+    this.orbit.enabled = !on && !this.inside;
+    if (!on) return;
+    this.keys.clear();
+    this.drag = null;
+    this.release();
   }
 
   release() { if (this.locked) document.exitPointerLock(); }

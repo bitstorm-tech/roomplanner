@@ -33,38 +33,62 @@ function unthrottle(on: boolean) {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) for (const cb of [...pending]) viaChannel(cb); });
 const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
+const nextTick = () => new Promise<number>(viaChannel);
 
-/** Stufen des Live-Bildes: nach jeder Stufe wird entrauscht und angezeigt. */
+/** Stufen eines Fotos: nach jeder Stufe wird entrauscht und angezeigt. */
 const STAGES = [{ samples: 12, scale: 0.67 }, { samples: 48, scale: 0.67 }, { samples: 160, scale: 1 }, { samples: 600, scale: 1 }];
 /** Rechenaufwand eines Durchgangs, gemessen an einem in voller Auflösung. */
 const cost = (i: number) => STAGES[i].scale ** 2;
 /** Aufwand, der vor dem ersten Durchgang einer Stufe schon verworfen ist: Bei neuer Auflösung beginnt die Zählung von vorn. */
 const SPENT = STAGES.reduce<number[]>((a, s, i) => [...a, !i ? 0 : s.scale === STAGES[i - 1].scale ? a[i - 1] : a[i - 1] + STAGES[i - 1].samples * cost(i - 1)], []);
 const progressAt = (i: number, samples: number) => SPENT[i] + Math.min(samples, STAGES[i].samples) * cost(i);
-const TOTAL = progressAt(STAGES.length - 1, Infinity);
-const STILL_DELAY = 220;
+
+/** Anzahl der Stufen, nach denen ein Foto der jeweiligen Güte fertig ist. */
+export const PHOTO_STAGES = { fast: 2, good: 3, fine: 4 };
+export type PhotoQuality = keyof typeof PHOTO_STAGES;
+
+/** Rechentempo in Bildpunkten mal Durchgängen je Sekunde: zuletzt gemessen, anfangs der Wert eines M1 Pro. */
+const SPEED_KEY = 'photo-speed';
+const storedSpeed = () => Number(localStorage.getItem(SPEED_KEY)) || 3.6e6;
+
+/** Ein angefordertes Foto. Nach dem Ende bleibt es bestehen, bis sich Blick oder Szene ändern. */
+interface Shot {
+  stages: number;
+  running: boolean;
+  start: number;
+  /** Beginn der eigentlichen Rechnung und der Fortschritt zu diesem Zeitpunkt. */
+  traced: number;
+  base: number;
+  progress: number;
+  end: number | null;
+}
 
 type V3 = [number, number, number];
 
 export interface RenderStatus {
   mode: 'live' | 'photo';
   phase: 'idle' | 'loading' | 'compiling' | 'rendering' | 'done' | 'job';
-  /** Fortschritt bis `target`; beim Live-Foto über alle Stufen hinweg und nach Rechenaufwand gewichtet. */
+  /** Fortschritt bis `target`; beim Foto über alle Stufen hinweg und nach Rechenaufwand gewichtet. */
   samples: number;
   target: number;
-  /** Laufende Stufe des Live-Fotos, ab 1 gezählt. */
+  /** Laufende Stufe des Fotos, ab 1 gezählt; bei `done` die letzte fertige. */
   stage?: number;
   stages?: number;
+  /** Vergangene und geschätzte restliche Sekunden. */
+  elapsed?: number;
+  remaining?: number;
 }
 
 export interface Job { id: string; pose: CameraPose; width: number; height: number; samples: number; cutaway: boolean }
+
+const newShot = (stages: number): Shot => ({ stages, running: true, start: performance.now(), traced: 0, base: 0, progress: 0, end: null });
 
 export class Engine {
   onStatus: (s: RenderStatus) => void = () => {};
   onPick: (hit: { room?: string; wall?: string; opening?: string; furniture?: string } | null) => void = () => {};
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
   onMissing: (names: string[]) => void = () => {};
-  photo = true;
+  onPhotoError: (message: string) => void = () => {};
 
   private renderer!: THREE.WebGPURenderer;
   private pt!: WebGPUPathTracer;
@@ -104,7 +128,7 @@ export class Engine {
   private exposure: { live: V3 | null; photo: V3 | null; shown: V3 | null } = { live: null, photo: null, shown: null };
   private metering = false;
   private meterQueue = new Set<'live' | 'photo'>();
-  private stillSince = 0;
+  private shot: Shot | null = null;
   private tracedReady = false;
   private stage = 0;
   private ptState: 'stale' | 'ready' = 'stale';
@@ -184,7 +208,9 @@ export class Engine {
       tileExecute: (inputs: Inputs) => {
         let cancelled = false, abort: (() => void) | undefined;
         void this.rawExposure().catch(() => 1).then((inputScale) => {
-          if (!cancelled) abort = net.tileExecute({ ...inputs, inputScale } as Inputs);
+          // Ein verdecktes, aber noch sichtbares Fenster bekommt kaum Bildtakte; Zeitgeber laufen dort weiter.
+          const scheduling = this.shot?.running && !document.hidden ? 'event-loop' : 'animation-frame';
+          if (!cancelled) abort = net.tileExecute({ ...inputs, inputScale, scheduling } as Inputs);
         });
         return () => { cancelled = true; abort?.(); };
       },
@@ -296,17 +322,15 @@ export class Engine {
     this.epoch++;
     this.ptState = 'stale';
     this.probesStale = this.rasterStale = true;
-    this.tracedReady = false;
-    this.stage = 0;
-    this.stillSince = performance.now();
+    this.dropPhoto();
   }
 
   private async updateSky(p: Project): Promise<boolean> {
     const s = sunPosition(p.site.latitude, p.daylight.month, p.daylight.day, p.daylight.hour);
     // Der Grundriss kann gegen Norden gedreht sein.
-    const req = { azimuth: s.azimuth - p.site.north, elevation: s.elevation, clouds: p.daylight.clouds, width: 2048 }, key = JSON.stringify(req);
+    const req = { azimuth: s.azimuth - p.site.north, elevation: s.elevation, clouds: p.daylight.clouds, width: 2048 }, key = JSON.stringify(req), changed = key !== this.skyKey;
     const area = p.rooms.length ? bounds(p.rooms.flatMap((r) => r.points)) : null;
-    if (key !== this.skyKey) {
+    if (changed) {
       this.skyKey = key;
       const id = ++this.skyId;
       const r = await new Promise<SkyResult>((res) => { this.skyJobs.set(id, res); this.worker.postMessage({ id, ...req }); });
@@ -326,7 +350,7 @@ export class Engine {
       this.sun.color.setRGB(...(r.sun.map((v) => v / (lum || 1)) as [number, number, number]), THREE.LinearSRGBColorSpace);
       this.sun.intensity = lum;
       this.bounce.color.setRGB(...(r.ground.map((v) => v * 0.22) as V3), THREE.LinearSRGBColorSpace);
-    } else if (!area) return false;
+    }
     if (area) {
       const e = (s.elevation * Math.PI) / 180, a = ((s.azimuth - p.site.north) * Math.PI) / 180, R = Math.hypot(area.maxX - area.minX, area.maxY - area.minY) / 2 + 3;
       const c = new THREE.Vector3((area.minX + area.maxX) / 2, 1, -(area.minY + area.maxY) / 2);
@@ -337,7 +361,7 @@ export class Engine {
       this.sun.shadow.bias = -0.002 / (R * 4);
       this.sun.shadow.camera.updateProjectionMatrix();
     }
-    return true;
+    return changed;
   }
 
   /** Schaltet Sichtbarkeiten für Innen- oder Modellansicht und für Echtzeit oder Path-Tracing. */
@@ -413,9 +437,12 @@ export class Engine {
   private async loop() {
     let last = performance.now();
     while (!this.disposed) {
-      const now = await nextFrame();
+      // Ein laufendes Foto wartet auf die Grafikkarte statt auf den Bildschirm und bleibt so auch hinter anderen Fenstern schnell.
+      const eager = this.shot?.running && this.ptState === 'ready' && !this.loading && !this.busy && !this.pt.compiling;
+      if (eager) await this.gpuDone().catch(() => {});
+      const now = await (eager ? nextTick() : nextFrame());
       if (this.disposed) return;
-      if (document.hidden) { await new Promise<void>((r) => document.addEventListener('visibilitychange', () => r(), { once: true })); last = performance.now(); continue; }
+      if (document.hidden && !this.shot?.running) { await new Promise<void>((r) => document.addEventListener('visibilitychange', () => r(), { once: true })); last = performance.now(); continue; }
       if (this.busy) continue;
       try {
         this.frame(now, (now - last) / 1000);
@@ -429,8 +456,12 @@ export class Engine {
   private frame(now: number, dt: number) {
     const r = this.renderer;
     if (!this.built || !this.sky) return;
-    if (this.resize()) { this.rasterStale = true; this.restart(now); }
-    if (this.controls.update(dt)) { this.rasterStale = true; this.restart(now); }
+    if (this.resize()) {
+      this.rasterStale = true;
+      if (this.shot?.running) this.beginPhoto(this.shot.stages);
+      else this.dropPhoto();
+    }
+    if (this.controls.update(dt)) { this.rasterStale = true; this.dropPhoto(); }
     const inside = this.controls.inside;
 
     if (this.rasterStale) {
@@ -443,12 +474,12 @@ export class Engine {
       void this.autoExpose('live');
     }
 
-    const still = now - this.stillSince > STILL_DELAY && this.project!.rooms.length > 0;
-    if (this.photo && still) this.trace(inside);
+    if (this.shot?.running) this.trace(inside, this.shot);
+    else if (this.shot) this.report({ mode: 'photo', phase: 'done', samples: 0, target: 0, stage: this.stage, stages: this.shot.stages });
     else this.report({ mode: 'live', phase: 'idle', samples: 0, target: 0 });
 
     // Weich vom Echtzeitbild zum Foto überblenden, Belichtung angleichen.
-    const goal = this.tracedReady && this.photo ? 1 : 0;
+    const goal = this.tracedReady ? 1 : 0;
     this.uFade.value = goal ? Math.min(1, this.uFade.value + dt / 0.45) : 0;
     const want = goal && this.exposure.photo ? this.exposure.photo : this.exposure.live;
     if (want) {
@@ -461,11 +492,61 @@ export class Engine {
     }
   }
 
-  private restart(now: number) {
-    this.stillSince = now;
+  /** Berechnet ein Foto der aktuellen Ansicht. Die Kamera steht so lange still. */
+  startPhoto(quality: PhotoQuality) {
+    if (!this.built || !this.sky || !this.project?.rooms.length || this.shot?.running) return;
+    const stages = PHOTO_STAGES[quality];
+    this.controls.freeze(true);
+    // Ein vorhandenes Foto derselben Ansicht wird weitergerechnet statt neu begonnen.
+    if (this.shot && this.stage < stages && this.ptState === 'ready' && this.ptInside === this.controls.inside) {
+      this.shot = newShot(stages);
+      this.enterStage(this.stage);
+    } else this.beginPhoto(stages);
+  }
+
+  /** Voraussichtliche Dauer in Sekunden. Was für diese Ansicht schon gerechnet ist, zählt nicht mehr mit. */
+  photoSeconds(quality: PhotoQuality): number {
+    if (!this.ready) return 0;
+    const last = PHOTO_STAGES[quality] - 1, spent = this.shot && this.stage > 0 ? progressAt(this.stage - 1, Infinity) : 0;
+    return ((progressAt(last, Infinity) - spent) * this.raster.width * this.raster.height) / storedSpeed();
+  }
+
+  /** Hält die Berechnung an. Das Bild der letzten fertigen Stufe bleibt stehen. */
+  cancelPhoto() {
+    if (!this.shot?.running) return;
+    if (!this.tracedReady) return this.dropPhoto();
+    this.shot.running = false;
+    this.controls.freeze(false);
+  }
+
+  private beginPhoto(stages: number) {
+    this.shot = newShot(stages);
     this.tracedReady = false;
     this.stage = 0;
     if (this.ptState === 'ready') { this.pt.updateCamera(); this.enterStage(0); }
+  }
+
+  private dropPhoto() {
+    if (this.shot?.running) this.controls.freeze(false);
+    this.shot = null;
+    this.tracedReady = false;
+    this.stage = 0;
+  }
+
+  /** Das fertige Foto als PNG, oder null, wenn es keins gibt. */
+  async photoImage(): Promise<Blob | null> {
+    if (!this.shot || this.shot.running || !this.tracedReady) return null;
+    const image = new THREE.RenderTarget(this.raster.width, this.raster.height, { type: THREE.UnsignedByteType, depthBuffer: false });
+    try {
+      const gain = this.exposure.photo ?? (await this.measure(this.traced.texture));
+      this.uExposure.value.set(...gain).multiplyScalar(this.bias());
+      this.uFade.value = 1;
+      this.uB.value = this.traced.texture;
+      this.draw(this.output, image);
+      return await this.encode(image);
+    } finally {
+      image.dispose();
+    }
   }
 
   private enterStage(i: number) {
@@ -475,31 +556,45 @@ export class Engine {
     this.pt.setSize(Math.max(1, Math.round(this.raster.width * s.scale)), Math.max(1, Math.round(this.raster.height * s.scale)));
   }
 
-  private trace(inside: boolean) {
-    if (this.loading) return;
+  private trace(inside: boolean, shot: Shot) {
+    const now = performance.now(), time = { stages: shot.stages, elapsed: Math.floor((now - shot.start) / 1000) };
+    if (this.loading) return this.report({ mode: 'photo', phase: 'loading', samples: 0, target: 0, ...time });
     if (this.ptState === 'stale' || this.ptInside !== inside) {
-      this.report({ mode: 'photo', phase: 'loading', samples: 0, target: 0 });
+      this.report({ mode: 'photo', phase: 'loading', samples: 0, target: 0, ...time });
       this.enterStage(0);
       this.tracedReady = false;
-      this.loadTracer(inside, this.camera).catch((e) => console.error(e));
+      this.loadTracer(inside, this.camera).catch((e) => {
+        console.error(e);
+        if (this.shot === shot) this.dropPhoto();
+        this.onPhotoError(`Das Foto konnte nicht berechnet werden: ${e instanceof Error ? e.message : String(e)}`);
+      });
       return;
     }
-    if (this.stage >= STAGES.length) return;
     this.pt.renderSample();
-    if (this.pt.compiling) return this.report({ mode: 'photo', phase: 'compiling', samples: 0, target: 0 });
+    if (this.pt.compiling) return this.report({ mode: 'photo', phase: 'compiling', samples: 0, target: 0, ...time });
     if (this.pt.complete) {
       this.pt.renderTo(this.traced, { resize: true });
       this.tracedReady = true;
       void this.autoExpose('photo');
-      if (this.stage + 1 >= STAGES.length) {
-        this.stage = STAGES.length;
-        return this.report({ mode: 'photo', phase: 'done', samples: 0, target: 0 });
+      if (this.stage + 1 >= shot.stages) {
+        this.stage = shot.stages;
+        shot.running = false;
+        // Das Entrauschen am Ende jeder Stufe zählt mit, deshalb erst hier messen.
+        if (shot.traced) localStorage.setItem(SPEED_KEY, String(((progressAt(shot.stages - 1, Infinity) - shot.base) * this.raster.width * this.raster.height * 1000) / (now - shot.traced)));
+        this.controls.freeze(false);
+        return;
       }
       this.enterStage(this.stage + 1);
     }
     // Erst hier lesen: Ein Stufenwechsel mit neuer Auflösung setzt die Zählung zurück.
-    const avg = Math.round((this.pt as any)._lastSampleCounts?.avg ?? 0);
-    this.report({ mode: 'photo', phase: 'rendering', samples: progressAt(this.stage, avg), target: TOTAL, stage: this.stage + 1, stages: STAGES.length });
+    const progress = progressAt(this.stage, (this.pt as any)._lastSampleCounts?.avg ?? 0), target = progressAt(shot.stages - 1, Infinity);
+    if (!shot.traced) Object.assign(shot, { traced: now, base: progress, progress });
+    // Restzeit aus der bisherigen Geschwindigkeit; die ersten Sekunden sagen noch nichts aus.
+    if (progress > shot.progress) {
+      shot.progress = progress;
+      if (now - shot.traced > 3000) shot.end = now + ((target - progress) * (now - shot.traced)) / (progress - shot.base);
+    }
+    this.report({ mode: 'photo', phase: 'rendering', samples: progress, target, stage: this.stage + 1, ...time, remaining: shot.end === null ? undefined : Math.max(0, Math.ceil((shot.end - now) / 1000)) });
   }
 
   /** Misst nacheinander; während einer Messung eintreffende Wünsche werden nachgeholt. */
@@ -538,9 +633,9 @@ export class Engine {
   // ---------- Bedienung ----------
 
   setPose(pose: CameraPose) {
+    this.dropPhoto();
     this.controls.setPose(pose);
     this.rasterStale = true;
-    this.restart(performance.now());
   }
 
   get inside() { return this.controls.inside; }
@@ -552,11 +647,6 @@ export class Engine {
   }
 
   get aspect() { return this.camera.aspect; }
-
-  setPhoto(on: boolean) {
-    this.photo = on;
-    this.rasterStale = true;
-  }
 
   private picking(el: HTMLElement) {
     let down: { x: number; y: number } | null = null;
@@ -606,9 +696,9 @@ export class Engine {
         target.dispose();
         image.dispose();
         this.ptState = 'stale';
-        this.tracedReady = false;
-        this.stage = 0;
-        this.uFade.value = 0;
+        // Der Auftrag hat den Path-Tracer belegt: Ein laufendes Foto beginnt neu, ein fertiges bleibt stehen.
+        if (this.shot?.running) this.beginPhoto(this.shot.stages);
+        this.uFade.value = this.tracedReady ? 1 : 0;
         this.rasterStale = true;
         this.busy = false;
         unthrottle(false);

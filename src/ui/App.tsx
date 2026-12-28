@@ -5,6 +5,7 @@ import { signedArea, sunPosition } from '../../shared/geometry.ts';
 import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
 import { Inspector } from './Inspector.tsx';
+import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
 import { ProjectMenu } from './ProjectMenu.tsx';
 
@@ -36,6 +37,7 @@ export function App() {
     e.onLock = (on) => { unlockedAt.current = on ? Infinity : performance.now(); setLocked(on); };
     e.onPick = (h) => setSelection(h?.furniture ? { room: h.room, furniture: h.furniture } : h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
     e.onMissing = (names) => setError({ text: `Das Modell fehlt oder lässt sich nicht laden: ${names.join(', ')}` });
+    e.onPhotoError = (text) => setError({ text });
     ready.current = e.init(canvas.current!).then(() => e);
     const apply = (s: Snapshot) => {
       const first = framed.current !== s.project.id || (latest.current?.project.rooms.length === 0 && s.project.rooms.length > 0);
@@ -75,7 +77,7 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   }, [run, selection]);
 
-  const project = snap?.project;
+  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering';
   const go = (m: Mode, room = selection.room) => {
     setMode(m);
     if (m !== 'plan' && project?.rooms.length) engine.current?.setPose(resolveView(project, { ...(m === 'room' ? { view: 'room', room } : { view: 'overview' }), aspect: engine.current.aspect }));
@@ -84,10 +86,19 @@ export function App() {
   const save = async () => {
     const e = engine.current;
     if (!project?.rooms.length || !e) return;
+    const download = (href: string) => Object.assign(document.createElement('a'), { href, download: `${project.id}.png` }).click();
+    // Ein fertiges Foto wird übernommen, sonst eigens eines gerendert.
+    const photo = await e.photoImage();
+    if (photo) {
+      const url = URL.createObjectURL(photo);
+      download(url);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return;
+    }
     // Genau der Bildausschnitt, der gerade zu sehen ist.
     const { position, target, fov } = e.pose, long = 1920, size = e.aspect > 1 ? [long, long / e.aspect] : [long * e.aspect, long];
     const r = await run('render_view', { view: 'custom', position, target, fov, width: Math.round(size[0]), height: Math.round(size[1]), quality: 'photo' });
-    if (r?.image) Object.assign(document.createElement('a'), { href: `data:image/png;base64,${r.image.data}`, download: `${project.id}.png` }).click();
+    if (r?.image) download(`data:image/png;base64,${r.image.data}`);
   };
 
   return (
@@ -97,7 +108,7 @@ export function App() {
         <nav aria-label="Räume">
           {project?.rooms.map((r) => (
             <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>
-              <button onClick={() => { setSelection({ room: r.id }); if (mode === 'room') go('room', r.id); }}><span>{r.name}</span><i>{formatM(Math.abs(signedArea(r.points)))} m²</i></button>
+              <button onClick={() => { setSelection({ room: r.id }); if (mode === 'room' && !computing) go('room', r.id); }}><span>{r.name}</span><i>{formatM(Math.abs(signedArea(r.points)))} m²</i></button>
               {selection.room === r.id && r.openings.length + r.furniture.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}{r.furniture.map((f) => <li key={f.id}><button className={selection.furniture === f.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, furniture: f.id })}><span>{f.name}</span><i>{formatM(f.size[0])} × {formatM(f.size[2])}</i></button></li>)}</ul>}
             </div>
           ))}
@@ -122,15 +133,15 @@ export function App() {
         {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
         <div className="top">
         <div className="bar" role="tablist" aria-label="Ansicht">
-          {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} onClick={() => go(m)}>{t}</button>)}
+          {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} disabled={computing} onClick={() => go(m)}>{t}</button>)}
         </div>
         <div className="tools">
           <button disabled={!snap?.history.canUndo} onClick={() => run('undo')}>Rückgängig</button>
           <button disabled={!snap?.history.canRedo} onClick={() => run('redo')}>Wiederholen</button>
-          <button disabled={!project?.rooms.length || status.phase === 'job'} onClick={save}>Bild speichern</button>
+          <button disabled={!project?.rooms.length || status.phase === 'job' || computing} onClick={save}>Bild speichern</button>
         </div>
         </div>
-        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <Status s={status} inside={mode === 'room'} locked={locked} />}
+        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
         {locked && <div className="crosshair" aria-hidden="true" />}
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
@@ -150,12 +161,6 @@ function Slider({ value, label, onCommit, ...p }: { value: number; label: string
     return () => clearTimeout(t);
   }, [v]);
   return <input type="range" aria-label={label} value={v} {...p} onChange={(e) => setV(Number(e.target.value))} />;
-}
-
-function Status({ s, inside, locked }: { s: RenderStatus; inside: boolean; locked: boolean }) {
-  const text = s.phase === 'loading' || s.phase === 'compiling' ? 'Foto wird vorbereitet' : s.phase === 'job' ? 'Bild wird gerendert' : s.phase === 'rendering' ? `Foto wird feiner (Stufe ${s.stage} von ${s.stages})` : s.phase === 'done' ? 'Foto fertig' : 'Echtzeit';
-  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: auswählen · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
-  return <div className="status"><span>{text}</span><i>{help}</i>{s.target > 0 && <progress max={s.target} value={s.samples} />}</div>;
 }
 
 const CLIENTS: [string, (url: string) => string][] = [
