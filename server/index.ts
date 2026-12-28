@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -13,7 +14,7 @@ import { Assets } from './assets.ts';
 import { Clients } from './clients.ts';
 import { handleMcp, jsonSchema } from './mcp.ts';
 import { Store } from './store.ts';
-import { createTools } from './tools.ts';
+import { createTools, updateModels } from './tools.ts';
 
 const root = path.resolve(import.meta.dir, '..');
 const port = Number(process.env.PORT ?? 4400);
@@ -25,18 +26,29 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
  * Überdauert den Austausch des Codes: Mit "bun --hot" läuft diese Datei nach jeder Änderung erneut,
  * der Prozess bleibt aber bestehen. Projektstand, Verlauf, Browserfenster und Port gehen so nicht verloren.
  */
-const kept = ((globalThis as { raumplaner?: object }).raumplaner ??= {}) as { store?: Store; clients?: Clients; server?: http.Server; vite?: ViteDevServer; handle?: Handler };
+const kept = ((globalThis as { raumplaner?: object }).raumplaner ??= {}) as { store?: Store; clients?: Clients; server?: http.Server; vite?: ViteDevServer; handle?: Handler; watcher?: FSWatcher };
 
 const dataDir = process.env.DATA_DIR ?? path.join(root, 'data');
 const assets = new Assets(dataDir);
 await assets.init();
 const store = new Store(dataDir, kept.store, assets);
 if (!kept.store) await store.init();
+else await store.refreshAssets();
 const clients = new Clients(url, kept.clients);
 const tools = createTools(store, clients, assets);
 const snapshot = () => ({ project: store.project, history: store.history });
 store.onChange(() => clients.broadcast('project', snapshot()));
 assets.onChange = () => clients.broadcast('assets', {});
+
+// Neue und geänderte Modelldateien sofort übernehmen, auch wenn gerade kein Werkzeug aufgerufen wird.
+kept.watcher?.close();
+let waiting: ReturnType<typeof setTimeout> | undefined;
+try {
+  kept.watcher = watch(assets.models.dir, { recursive: true }, () => {
+    clearTimeout(waiting);
+    waiting = setTimeout(() => void updateModels(assets, store).catch((e) => console.error(e)), 150);
+  });
+} catch (e) { console.error('Der Ordner für Möbelmodelle lässt sich nicht beobachten:', e); }
 
 const app = new Hono();
 app.onError((e, c) => {
@@ -48,8 +60,10 @@ app.onError((e, c) => {
 app.get('/llms.txt', (c) => c.text(`${GUIDE}\n## Schnittstellen\n- MCP (Streamable HTTP): ${url}/mcp\n- REST: POST ${url}/api/tools/<name> mit JSON-Argumenten\n- Schema: ${url}/api/openapi.json\n`));
 app.get('/api/state', (c) => c.json(snapshot()));
 app.get('/api/floorplan.svg', (c) => c.body(floorplanSvg(store.project), 200, { 'Content-Type': 'image/svg+xml' }));
-// Versionen ändern sich nie, der Browser darf sie dauerhaft behalten.
+// Nummer und Prüfsumme stehen für einen festen Inhalt, der Browser darf ihn dauerhaft behalten.
 app.get('/api/assets/:id/:file', async (c) => {
+  const code = assets.models.bundle(/^([0-9a-f]{12})\.js$/.exec(c.req.param('file'))?.[1] ?? '');
+  if (code) return c.body(code, 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'private, max-age=31536000, immutable' });
   const version = /^(\d+)\.glb$/.exec(c.req.param('file'))?.[1], file = version ? assets.modelFile(c.req.param('id'), Number(version)) : null;
   if (!file) return c.json({ error: { code: 'asset_not_found', message: 'Dieses Modell gibt es nicht.' } }, 404);
   return c.body(new Uint8Array(await fs.readFile(file)), 200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, max-age=31536000, immutable' });

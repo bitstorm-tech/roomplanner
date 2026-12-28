@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { COMMANDS, execute, type CommandCall } from '../shared/commands.ts';
@@ -5,8 +7,8 @@ import { MATERIALS } from '../shared/materials.ts';
 import { describeProject, summarize } from '../shared/describe.ts';
 import { resolveView, type ViewSpec } from '../shared/camera.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
-import { assetGuide, GUIDE, missingAssetHint } from '../shared/guide.ts';
-import type { AssetMeta } from '../shared/assets.ts';
+import { blenderGuide, codeGuide, GUIDE, missingAssetHint } from '../shared/guide.ts';
+import type { AssetInfo } from '../shared/assets.ts';
 import { findBlender, type Assets } from './assets.ts';
 import type { Store } from './store.ts';
 import type { Clients } from './clients.ts';
@@ -41,6 +43,15 @@ const viewShape = {
 };
 const QUALITY = { draft: 16, photo: 96, final: 400 } as const;
 
+/** Liest geänderte Modelldateien ein und bringt aufgestellte Möbel auf den neuen Stand. */
+export async function updateModels(assets: Assets, store: Store) {
+  if (!(await assets.refresh())) return;
+  await store.refreshAssets();
+  assets.onChange();
+}
+
+const source = (file: string) => fs.readFile(path.resolve(import.meta.dir, '../src', file), 'utf8');
+
 /** Alle Werkzeuge. REST, OpenAPI und MCP werden hieraus erzeugt. */
 export function createTools(store: Store, clients: Clients, assets: Assets): Tool[] {
   const after = (r: { changed: string[]; notes: string[]; warnings: string[] }): ToolResult => ({
@@ -48,7 +59,10 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
   });
   const state = (): ToolResult => ({ data: { ok: true, project: { id: store.project.id, name: store.project.name }, revision: store.project.revision, rooms: summarize(store.project) } });
 
-  const brief = (m: AssetMeta) => ({ id: m.id, name: m.name, description: m.description, size: { width: m.size[0], depth: m.size[1], height: m.size[2] }, version: m.version, versions: assets.versions(m.id), source: m.source, files: assets.files(m) });
+  const brief = (m: AssetInfo) => ({
+    id: m.id, name: m.name, description: m.description, size: { width: m.size[0], depth: m.size[1], height: m.size[2] }, source: m.source, files: assets.files(m),
+    ...(typeof m.version === 'string' ? { params: m.params } : { version: m.version, versions: assets.versions(m.id) }),
+  });
 
   const tools: Tool[] = [
     { name: 'get_guide', title: 'Anleitung', description: 'Kurzanleitung mit Konventionen und empfohlenem Ablauf. Vor der ersten Änderung lesen.', input: z.strictObject({}), readOnly: true, run: async () => ({ data: { guide: GUIDE } }) },
@@ -74,29 +88,29 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
     {
       name: 'list_assets',
       title: 'Möbelkatalog durchsuchen',
-      description: 'Durchsucht den gemeinsamen Katalog der Möbelmodelle. Vor jedem Aufstellen eines Möbels aufrufen. assets passt zu Suchwort und Maßen, similar nur teilweise. Fehlt das gesuchte Möbel, erklärt nextStep, wie das Modell entsteht.',
+      description: 'Durchsucht den gemeinsamen Katalog der Möbelmodelle. Vor jedem Aufstellen eines Möbels aufrufen. assets passt zu Suchwort und Maßen, similar nur teilweise. size nennt die Maße mit den Vorgaben; params zeigt, was sich beim Aufstellen einstellen lässt. broken nennt Modelldateien mit Mängeln. Fehlt das gesuchte Möbel, erklärt nextStep, wie das Modell entsteht.',
       input: z.strictObject({
         query: z.string().max(200).optional().describe('Suchwörter aus Name oder Beschreibung, z. B. "schrank eiche".'),
-        size: z.strictObject({ width: z.number().positive().optional(), depth: z.number().positive().optional(), height: z.number().positive().optional() }).optional().describe('Gemessene Maße in Metern. Nur Modelle mit höchstens 3 cm Abweichung gelten als Treffer.'),
+        size: z.strictObject({ width: z.number().positive().optional(), depth: z.number().positive().optional(), height: z.number().positive().optional() }).optional().describe('Gemessene Maße in Metern. Treffer sind Modelle mit höchstens 3 cm Abweichung und solche, deren Maß sich über params einstellen lässt.'),
       }),
       readOnly: true,
       run: async (a) => {
-        const { matches, similar } = assets.search(a.query, a.size);
-        return { data: { assets: matches.map(brief), similar: similar.map(brief), nextStep: matches.length ? 'Ist es wirklich das gesuchte Möbel, mit place_asset aufstellen. Sonst get_asset_guide lesen und es modellieren.' : missingAssetHint(findBlender(), similar.map((m) => m.id)) } };
+        const { matches, similar } = assets.search(a.query, a.size), broken = assets.broken();
+        return { data: { assets: matches.map(brief), similar: similar.map(brief), ...(broken.length ? { broken } : {}), nextStep: matches.length ? 'Ist es wirklich das gesuchte Möbel, mit place_asset aufstellen, abweichende Maße und Farben über params. Sonst get_asset_guide lesen und es modellieren.' : missingAssetHint(assets.models.dir, similar.map((m) => m.id)) } };
       },
     },
     {
       name: 'get_asset_guide',
       title: 'Anleitung für neue Möbelmodelle',
-      description: 'Erklärt, wie ein fehlendes Möbel in Blender modelliert, exportiert und in den Katalog aufgenommen wird, mit Beispielskript. Vor dem Modellieren lesen.',
-      input: z.strictObject({}),
+      description: 'Erklärt, wie ein fehlendes Möbel als TypeScript-Datei entsteht, mit Baukasten und Beispiel. Vor dem Modellieren lesen. kind "blender" beschreibt den Nebenweg über Blender für weiche und frei geformte Möbel.',
+      input: z.strictObject({ kind: z.enum(['code', 'blender']).default('code').describe('code = TypeScript-Datei, der Normalfall. blender = GLB-Modell für Sofas, Kissen, geschwungene Formen.') }),
       readOnly: true,
-      run: async () => ({ data: { guide: assetGuide(findBlender()) } }),
+      run: async (a) => ({ data: { guide: a.kind === 'blender' ? blenderGuide(findBlender()) : codeGuide(assets.models.dir, await source('render/defineModel.ts'), await source('example/kleiderschrank.ts')) } }),
     },
     {
       name: 'import_asset',
-      title: 'Möbelmodell in den Katalog aufnehmen',
-      description: 'Prüft eine GLB-Datei auf diesem Rechner und nimmt sie in den gemeinsamen Katalog auf. Danach steht das Möbel in allen Projekten und für alle Agenten bereit. Nur Modelle echter Möbel nach Maß, keine Platzhalter. Bei Mängeln nennt der Fehler alle auf einmal. Vorher get_asset_guide lesen.',
+      title: 'GLB-Modell in den Katalog aufnehmen',
+      description: 'Nur für GLB-Dateien, etwa aus Blender oder vom Hersteller. Möbel als TypeScript-Datei brauchen keinen Import. Prüft die Datei auf diesem Rechner und nimmt sie in den gemeinsamen Katalog auf. Danach steht das Möbel in allen Projekten und für alle Agenten bereit. Nur Modelle echter Möbel nach Maß, keine Platzhalter. Bei Mängeln nennt der Fehler alle auf einmal. Vorher get_asset_guide mit kind "blender" lesen.',
       input: z.strictObject({
         file: z.string().describe('Absoluter Pfad der GLB-Datei.'),
         name: z.string().min(1).max(80).describe('Name des Möbels, z. B. "Kleiderschrank Eiche".'),
@@ -110,13 +124,13 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
       readOnly: false,
       run: async (a) => {
         const { meta, warnings } = await assets.import(a);
-        return { data: { ok: true, asset: brief(meta), triangles: meta.triangles, materials: meta.materials, warnings, nextStep: `Mit place_asset (asset "${meta.id}") aufstellen, dann mit render_view neben die Fotos des echten Möbels halten und Abweichungen als neue Version beheben.` } };
+        return { data: { ok: true, asset: brief({ ...meta, params: {} }), triangles: meta.triangles, materials: meta.materials, warnings, nextStep: `Mit place_asset (asset "${meta.id}") aufstellen, dann mit render_view neben die Fotos des echten Möbels halten und Abweichungen als neue Version beheben.` } };
       },
     },
     {
       name: 'delete_asset',
-      title: 'Möbelmodell aus dem Katalog löschen',
-      description: 'Entfernt ein Modell mit allen Versionen für alle Projekte aus dem Katalog. Nur auf ausdrücklichen Wunsch des Menschen verwenden; undo macht es nicht rückgängig. Geht nur, wenn es nirgends mehr aufgestellt ist. Die Dateien bleiben im Unterordner "geloescht" erhalten.',
+      title: 'GLB-Modell aus dem Katalog löschen',
+      description: 'Entfernt ein importiertes GLB-Modell mit allen Versionen für alle Projekte aus dem Katalog. Nur auf ausdrücklichen Wunsch des Menschen verwenden; undo macht es nicht rückgängig. Geht nur, wenn es nirgends mehr aufgestellt ist. Die Dateien bleiben im Unterordner "geloescht" erhalten.',
       input: z.strictObject({ asset: z.string().describe('Katalog-ID aus list_assets.') }),
       readOnly: false,
       destructive: true,
@@ -208,5 +222,6 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
       run: async (a) => { const file = await store.delete(a.id); const r = state(); return { data: { ...r.data, movedTo: file } }; },
     },
   ];
-  return tools;
+  // Modelldateien entstehen neben der App. Vor jedem Werkzeug nachsehen, damit ein Agent nie mit einem alten Stand arbeitet.
+  return tools.map((t) => ({ ...t, run: async (args) => { await updateModels(assets, store); return t.run(args); } }));
 }

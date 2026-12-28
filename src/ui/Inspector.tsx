@@ -5,8 +5,9 @@ import { getFurniture, getOpening, getWall } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { wallBehind } from '../../shared/furniture.ts';
 import { glassBlockGrid, interiorPoint, round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
+import type { ParamSpec, ParamValue } from '../../shared/models.ts';
 import type { CatalogItem } from '../api.ts';
-import { Color, Num, Section, Select, Text } from './fields.tsx';
+import { Check, Color, Num, Section, Select, Text } from './fields.tsx';
 import type { Selection } from './Plan.tsx';
 
 type Run = (tool: string, args: object) => Promise<any>;
@@ -34,7 +35,7 @@ function AddOpening({ wall, run, onSelect }: { wall: string; run: Run; onSelect:
 /** Katalogmöbel an einer Wand oder mitten im Raum aufstellen. */
 function AddFurniture({ room, wall, catalog, run, onSelect }: { room: Room; wall?: string; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
   const [asset, setAsset] = useState(''), chosen = catalog.find((m) => m.id === asset) ?? catalog[0];
-  if (!chosen) return <Section title="Möbel"><p>Der Katalog ist noch leer. Ein verbundener Agent kann deine Möbel nach Maßen und Fotos in Blender modellieren; danach stehen sie hier zur Auswahl.</p></Section>;
+  if (!chosen) return <Section title="Möbel"><p>Der Katalog ist noch leer. Ein verbundener Agent kann deine Möbel nach Maßen und Fotos modellieren; danach stehen sie hier zur Auswahl.</p></Section>;
   const add = async () => {
     const r = await run('place_asset', { asset: chosen.id, ...(wall ? { wall } : { room: room.id, at: interiorPoint(room.points).map((v) => round(v, 2)) }) });
     if (r) onSelect({ room: room.id, furniture: r.changed[1] });
@@ -168,6 +169,13 @@ function OpeningPanel({ room, o, run, onSelect }: { room: Room; o: Opening; run:
   );
 }
 
+function ParamField({ spec, value, onChange }: { spec: ParamSpec; value: ParamValue; onChange: (v: ParamValue) => Promise<unknown> }) {
+  if ('min' in spec) return <Num label={spec.label} value={Number(value)} unit={spec.unit ?? ''} digits={spec.step === 1 ? 0 : 2} step={spec.step ?? 0.01} min={spec.min} max={spec.max} onCommit={onChange} />;
+  if ('options' in spec) return <Select label={spec.label} value={String(value)} options={Object.entries(spec.options)} onChange={(v) => void onChange(v)} />;
+  if ('color' in spec) return <Color label={spec.label} value={String(value)} onCommit={(v) => void onChange(v)} />;
+  return <Check label={spec.label} value={!!value} onChange={(v) => void onChange(v)} />;
+}
+
 function FurniturePanel({ room, f, item, run, onSelect }: { room: Room; f: Furniture; item?: CatalogItem; run: Run; onSelect: (s: Selection) => void }) {
   const set = (args: object) => run('update_furniture', { furniture: f.id, ...args }), behind = wallBehind(room, f), L = behind ? wallFrame(room, behind.index).length : 0;
   return (
@@ -190,8 +198,9 @@ function FurniturePanel({ room, f, item, run, onSelect }: { room: Room; f: Furni
         <Num label="Unterkante" value={f.elevation} min={0} max={20} onCommit={(elevation) => set({ elevation })} />
       </Section>
       <Section title="Modell">
-        <p>{formatM(f.size[0])} × {formatM(f.size[1])} × {formatM(f.size[2])} m, Version {f.version}</p>
-        {item && item.versions.length > 1 && <Select label="Version" value={String(f.version)} options={item.versions.map((v) => [String(v), v === item.version ? `${v} (neueste)` : String(v)])} onChange={(v) => set({ version: Number(v) })} />}
+        <p>{formatM(f.size[0])} × {formatM(f.size[1])} × {formatM(f.size[2])} m{typeof f.version === 'number' && `, Version ${f.version}`}</p>
+        {Object.entries(item?.params ?? {}).map(([k, spec]) => <ParamField key={k} spec={spec} value={f.params?.[k] ?? spec.default} onChange={(v) => set({ params: { [k]: v } })} />)}
+        {item?.versions && item.versions.length > 1 && <Select label="Version" value={String(f.version)} options={item.versions.map((v) => [String(v), v === item.version ? `${v} (neueste)` : String(v)])} onChange={(v) => set({ version: Number(v) })} />}
       </Section>
       <button className="danger" onClick={() => run('delete_furniture', { furniture: f.id }).then(() => onSelect({ room: room.id }))}>Möbel entfernen</button>
     </>

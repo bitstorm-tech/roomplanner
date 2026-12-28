@@ -1,3 +1,5 @@
+import type { ParamValues } from './models.ts';
+
 /**
  * Datenmodell. Alle Längen in Metern, Winkel in Grad.
  * Grundriss: x zeigt nach Osten, y nach Norden, z nach oben (vor Drehung durch site.north).
@@ -61,9 +63,11 @@ export interface Lamp {
 /** Aufgestelltes Möbel. Das Modell selbst liegt im Katalog; hier stehen nur Verweis und Lage. */
 export interface Furniture {
   id: string;
-  /** Katalog-ID und Version. Versionen sind unveränderlich, deshalb dürfen Name und Maße mitgespeichert werden. */
+  /** Katalog-ID und Version: Nummer eines GLB-Modells oder Prüfsumme eines Modells als Code, siehe AssetInfo. */
   asset: string;
-  version: number;
+  version: number | string;
+  /** Eingestellte Werte, soweit sie von den Vorgaben des Modells abweichen. */
+  params?: ParamValues;
   name: string;
   /** Breite, Tiefe, Höhe. */
   size: Vec3;

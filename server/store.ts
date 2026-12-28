@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AssetLookup } from '../shared/assets.ts';
+import { refreshFurniture } from '../shared/furniture.ts';
 import { emptyProject, upgradeProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall, type ExecuteResult } from '../shared/commands.ts';
 
@@ -70,6 +71,12 @@ export class Store {
     await this.state.writing;
   }
 
+  /** Übernimmt geänderte Modelldateien für die aufgestellten Möbel. Das ist kein eigener Schritt im Verlauf. */
+  async refreshAssets() {
+    const p = refreshFurniture(this.project, this.assets);
+    if (p !== this.project) await this.commit({ ...p, revision: p.revision + 1 });
+  }
+
   async run(calls: CommandCall[]): Promise<ExecuteResult> {
     const before = this.project, r = execute(before, calls, this.assets);
     this.state.undo.push(before);
@@ -83,7 +90,7 @@ export class Store {
     const p = from.pop();
     if (!p) throw new CommandError('nothing_to_do', message);
     to.push(this.project);
-    await this.commit({ ...p, revision: this.project.revision + 1 });
+    await this.commit({ ...refreshFurniture(p, this.assets), revision: this.project.revision + 1 });
   }
   undo = () => this.travel(this.state.undo, this.state.redo, 'Es gibt nichts rückgängig zu machen.');
   redo = () => this.travel(this.state.redo, this.state.undo, 'Es gibt nichts zu wiederholen.');
@@ -129,7 +136,7 @@ export class Store {
     } catch {
       throw new CommandError('project_not_found', `Projekt "${id}" gibt es nicht.`, `Vorhanden: ${(await this.list()).map((p) => p.id).join(', ')}`);
     }
-    return upgradeProject(JSON.parse(body));
+    return refreshFurniture(upgradeProject(JSON.parse(body)), this.assets);
   }
 
   async create(name: string) {

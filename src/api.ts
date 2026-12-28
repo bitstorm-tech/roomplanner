@@ -1,12 +1,12 @@
 import type { Project } from '../shared/model.ts';
-import type { AssetMeta } from '../shared/assets.ts';
+import type { AssetInfo } from '../shared/assets.ts';
 import type { CameraPose } from '../shared/camera.ts';
 import type { Job } from './render/engine.ts';
 
 export interface Snapshot { project: Project; history: { canUndo: boolean; canRedo: boolean } }
 
 /** Katalogeintrag, wie ihn list_assets liefert. */
-export type CatalogItem = Pick<AssetMeta, 'id' | 'name' | 'description' | 'version'> & { size: { width: number; depth: number; height: number }; versions: number[] };
+export type CatalogItem = Pick<AssetInfo, 'id' | 'name' | 'description'> & Partial<Pick<AssetInfo, 'params'>> & { size: { width: number; depth: number; height: number }; version?: number; versions?: number[] };
 
 export class ApiError extends Error {
   hint?: string;

@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { AssetLookup, AssetMeta } from '../shared/assets.ts';
+import type { AssetChoice, AssetInfo, AssetLookup, AssetMeta, FurnitureModel } from '../shared/assets.ts';
 import { CommandError } from '../shared/commands.ts';
 import { missingAssetHint } from '../shared/guide.ts';
-import type { Project, Vec3 } from '../shared/model.ts';
+import type { Furniture, Project, Vec3 } from '../shared/model.ts';
+import { resolveParams, type ParamValue } from '../shared/models.ts';
 import { inspectGlb, MAX_BYTES } from './glb.ts';
+import { Models } from './models.ts';
 
 const MAX_SOURCE = 200_000_000;
 
@@ -30,9 +32,12 @@ const plain = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g,
 const slug = (s: string) => plain(s).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
 const words = (s: string) => plain(s).split(/[^a-z0-9]+/).filter((w) => w.length > 1);
 
+/** Lässt sich dieses Maß am Modell einstellen? */
+const adjustable = (m: AssetInfo, key: string, v: number) => { const s = m.params[key]; return !!s && 'min' in s && v >= s.min && v <= s.max; };
+
 /**
- * Möbelkatalog, gemeinsam für alle Projekte: <Ordner>/<id>/<version>.glb mit Beschreibung (.json) und Quelldatei.
- * Er liegt im Datenordner und damit nicht im Repository.
+ * Möbelkatalog, gemeinsam für alle Projekte. Er vereint Modelle als Code (src/models/<id>.ts, im Repository) und
+ * importierte GLB-Modelle: <Datenordner>/assets/<id>/<version>.glb mit Beschreibung (.json) und Quelldatei.
  */
 export class Assets implements AssetLookup {
   private index = new Map<string, AssetMeta[]>();
@@ -41,7 +46,10 @@ export class Assets implements AssetLookup {
   private trash: string;
   onChange: () => void = () => {};
 
-  constructor(dataDir: string) {
+  readonly models: Models;
+
+  constructor(dataDir: string, modelsDir = path.resolve(import.meta.dir, '../src/models')) {
+    this.models = new Models(modelsDir);
     this.dir = path.join(dataDir, 'assets');
     this.trash = path.join(dataDir, 'geloescht');
   }
@@ -60,20 +68,52 @@ export class Assets implements AssetLookup {
       if (versions.length) index.set(e.name, versions.sort((a, b) => a.version - b.version));
     }
     this.index = index;
+    await this.models.refresh();
   }
 
-  /** Neueste Version jedes Modells. */
-  latest(): AssetMeta[] {
-    return [...this.index.values()].map((v) => v[v.length - 1]).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  /** Liest geänderte Modelldateien ein. true, wenn sich etwas geändert hat. */
+  refresh = () => this.models.refresh();
+
+  /** Dateien in src/models, die sich so nicht verwenden lassen. */
+  broken() {
+    return this.models.broken().concat(this.models.ids().filter((id) => this.index.has(id)).map((id) => ({ id, file: this.models.file(id), problems: [`Die ID "${id}" gehört schon einem importierten GLB-Modell. Die Datei umbenennen.`] })));
+  }
+
+  /** Alle Modelle in ihrer neuesten Fassung. */
+  latest(): AssetInfo[] {
+    const glb = [...this.index.values()].map((v): AssetInfo => ({ ...v[v.length - 1], params: {} }));
+    return [...glb, ...this.models.list().filter((m) => !this.index.has(m.id))].sort((a, b) => a.name.localeCompare(b.name, 'de'));
   }
 
   versions = (id: string) => (this.index.get(id) ?? []).map((m) => m.version);
 
+  choose(id: string, { version, params = {}, previous = {} }: AssetChoice): FurnitureModel {
+    if (this.index.has(id) || !this.models.has(id)) {
+      const m = this.get(id, version);
+      if (Object.keys(params).length) throw new CommandError('invalid_params', `"${id}" ist ein GLB-Modell ohne einstellbare Werte.`);
+      return { asset: id, version: m.version, name: m.name, size: m.size };
+    }
+    const bad = this.models.broken().find((b) => b.id === id);
+    if (bad) throw new CommandError('asset_broken', `Das Modell "${id}" hat Mängel: ${bad.problems.join(' ')}`, `Die Datei ${bad.file} korrigieren.`);
+    if (version !== undefined) throw new CommandError('no_versions', `"${id}" ist ein Modell als Code und hat keine Versionsnummern.`, 'version weglassen. Es gilt immer der aktuelle Stand der Datei.');
+    // Neue Werte streng prüfen; alte, die das Modell nicht mehr kennt, stillschweigend fallen lassen.
+    const specs = this.models.list().find((m) => m.id === id)!.params, given = Object.entries(params).filter((e): e is [string, ParamValue] => e[1] !== null);
+    resolveParams(specs, Object.fromEntries(given));
+    return this.models.configure(id, Object.fromEntries([...Object.entries(previous).filter(([k]) => !(k in params)), ...given]), true)!;
+  }
+
+  current(f: Furniture): FurnitureModel | null {
+    if (typeof f.version !== 'string') return null;
+    // Passen gespeicherte Werte nicht mehr zusammen, bleibt das Möbel, wie es ist.
+    try { return this.models.configure(f.asset, f.params ?? {}, true); } catch { return null; }
+  }
+
+  /** Importiertes GLB-Modell. */
   get(id: string, version?: number): AssetMeta {
     const all = this.index.get(id);
     if (!all) {
       const near = this.search(id).similar.concat(this.search(id).matches).slice(0, 5).map((m) => m.id);
-      throw new CommandError('asset_not_found', `Das Modell "${id}" gibt es im Möbelkatalog noch nicht.`, missingAssetHint(findBlender(), near));
+      throw new CommandError('asset_not_found', `Das Modell "${id}" gibt es im Möbelkatalog noch nicht.`, missingAssetHint(this.models.dir, near));
     }
     const hit = version === undefined ? all[all.length - 1] : all.find((m) => m.version === version);
     if (!hit) throw new CommandError('asset_version_not_found', `Version ${version} von "${id}" gibt es nicht.`, `Vorhanden: ${all.map((m) => m.version).join(', ')}`);
@@ -81,13 +121,13 @@ export class Assets implements AssetLookup {
   }
 
   /** matches: alle Suchwörter und Maße passen. similar: nur teilweise. */
-  search(query = '', size: { width?: number; depth?: number; height?: number } = {}): { matches: AssetMeta[]; similar: AssetMeta[] } {
-    const wanted = words(query), matches: AssetMeta[] = [], similar: AssetMeta[] = [];
+  search(query = '', size: { width?: number; depth?: number; height?: number } = {}): { matches: AssetInfo[]; similar: AssetInfo[] } {
+    const wanted = words(query), matches: AssetInfo[] = [], similar: AssetInfo[] = [];
     for (const m of this.latest()) {
       const text = words(`${m.id} ${m.name} ${m.description}`), joined = text.join(' ');
       // "Kleiderschrank" ist einem "Schrank" ähnlich, aber nicht dasselbe.
       const exact = wanted.filter((w) => joined.includes(w)).length, loose = wanted.filter((w) => text.some((t) => t.length > 3 && w.includes(t))).length;
-      const fits = [size.width, size.depth, size.height].every((v, i) => v === undefined || Math.abs(v - m.size[i]) <= 0.03);
+      const fits = [size.width, size.depth, size.height].every((v, i) => v === undefined || Math.abs(v - m.size[i]) <= 0.03 || adjustable(m, (['width', 'depth', 'height'] as const)[i], v));
       if (exact === wanted.length && fits) matches.push(m);
       else if (!wanted.length || exact || loose) similar.push(m);
     }
@@ -95,7 +135,9 @@ export class Assets implements AssetLookup {
   }
 
   /** Absolute Pfade, damit ein Agent auf diesem Rechner Modell und Quelldatei weiterverwenden kann. */
-  files(m: AssetMeta) {
+  files(m: Pick<AssetInfo, 'id' | 'version'> & { sourceFile?: AssetMeta['sourceFile'] }): { model: string; source?: string } {
+    if (typeof m.version === 'string') return { model: this.models.file(m.id) };
+    m = this.get(m.id, m.version);
     const base = path.resolve(this.dir, m.id, String(m.version));
     return { model: `${base}.glb`, ...(m.sourceFile ? { source: `${base}.${m.sourceFile}` } : {}) };
   }
@@ -132,6 +174,7 @@ export class Assets implements AssetLookup {
     return this.exclusive(async () => {
       const id = a.id ?? slug(a.name), known = this.index.get(id);
       if (!id) throw new CommandError('id_required', 'Aus dem Namen lässt sich keine ID bilden.', 'id angeben.');
+      if (this.models.has(id)) throw new CommandError('id_taken', `"${id}" gibt es schon als Modell in Code.`, `${this.models.file(id)} bearbeiten oder eine andere id vergeben.`);
       if (known && !a.newVersion) throw new CommandError('id_taken', `Das Modell "${id}" gibt es schon.`, 'Ist es dasselbe Möbel in überarbeiteter Form, newVersion auf true setzen. Ist es ein anderes, eine eigene id vergeben.');
       if (!known && a.newVersion) throw new CommandError('asset_not_found', `Von "${id}" gibt es noch keine Version.`, 'Beim ersten Import newVersion weglassen.');
       const glb = await this.load(a.file, ['.glb'], MAX_BYTES), expected: Vec3 = [a.size.width, a.size.depth, a.size.height];
@@ -140,10 +183,10 @@ export class Assets implements AssetLookup {
         id, version: Math.max(known?.at(-1)?.version ?? 0, await this.deletedVersion(id)) + 1, name: a.name, description: a.description, size: info.size, source: a.source,
         triangles: info.triangles, bytes: glb.length, materials: info.materials, sourceFile: source ? (path.extname(a.sourceFile!).slice(1).toLowerCase() as 'py' | 'blend') : null, created: new Date().toISOString(),
       };
-      const files = this.files(meta), base = path.resolve(this.dir, id, String(meta.version));
+      const base = path.resolve(this.dir, id, String(meta.version)), files = { model: `${base}.glb`, source: `${base}.${meta.sourceFile}` };
       await fs.mkdir(path.dirname(base), { recursive: true });
       await fs.writeFile(files.model, glb);
-      if (source) await fs.writeFile(files.source!, source);
+      if (source) await fs.writeFile(files.source, source);
       // Die Beschreibung zuletzt: Erst sie macht den Eintrag gültig.
       await fs.writeFile(`${base}.json.tmp`, JSON.stringify(meta, null, 2));
       await fs.rename(`${base}.json.tmp`, `${base}.json`);
@@ -158,6 +201,7 @@ export class Assets implements AssetLookup {
   /** Verschiebt ein Modell mit allen Versionen in den Ordner für Gelöschtes. */
   delete(id: string, projects: Project[]): Promise<string> {
     return this.exclusive(async () => {
+      if (this.models.has(id) && !this.index.has(id)) throw new CommandError('asset_is_code', `"${id}" ist eine Datei im Repository und wird nicht hier gelöscht.`, `Wenn der Mensch es ausdrücklich wünscht und es nirgends mehr aufgestellt ist, ${this.models.file(id)} löschen.`);
       this.get(id);
       const users = projects.filter((p) => p.rooms.some((r) => r.furniture.some((f) => f.asset === id)));
       if (users.length) throw new CommandError('asset_in_use', `"${id}" steht noch in: ${users.map((p) => p.name).join(', ')}.`, 'Dort zuerst mit delete_furniture entfernen.');

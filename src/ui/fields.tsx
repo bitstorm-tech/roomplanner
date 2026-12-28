@@ -42,6 +42,11 @@ export function Select<T extends string>({ label, value, options, onChange }: { 
   );
 }
 
+export function Check({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const id = useId();
+  return <label className="field" htmlFor={id}><span>{label}</span><input id={id} type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} /></label>;
+}
+
 export function Text({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {
   const id = useId(), [t, setT] = useState(value);
   useEffect(() => setT(value), [value]);

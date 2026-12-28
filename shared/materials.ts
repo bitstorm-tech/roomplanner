@@ -36,6 +36,9 @@ export const MATERIALS: MaterialDef[] = [
   { id: 'carpet', name: 'Teppichboden', description: 'Kurzflor-Teppich. Farbe frei wählbar.', kinds: ['floor'], texture: 'carpet', tileSize: 0.6, color: '#9a958c', roughness: 1, normalScale: 1 },
 ];
 
+/** Holz ohne Dielenfugen für Möbel; Farbe und Glanz bestimmt das Modell. */
+export const VENEER: MaterialDef = { id: 'veneer', name: 'Holz', description: 'Durchgehende Maserung für Möbel.', kinds: [], texture: 'veneer', tileSize: 2.4, color: '#b98f62', roughness: 0.5, normalScale: 0.5 };
+
 /** Mittlere lineare Helligkeit aller einfärbbaren Texturen; der Renderer gleicht sie aus. */
 export const TEXTURE_MEAN = 0.7;
 /** Mittelwert der Rauheitskarten. */

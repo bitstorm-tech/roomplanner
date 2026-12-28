@@ -42,7 +42,7 @@ const failure = async (p: Promise<unknown>) => { try { await p; } catch (e) { re
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'raumplaner-'));
-  assets = new Assets(path.join(dir, 'data'));
+  assets = new Assets(path.join(dir, 'data'), path.join(dir, 'models'));
   await assets.init();
   store = new Store(path.join(dir, 'data'), undefined, assets);
   await store.init();
@@ -79,7 +79,7 @@ describe('Import', () => {
     expect(r.asset).toMatchObject({ id: 'schrank-eiche', version: 1, size: SIZE });
     expect(r.warnings).toEqual([]);
     expect(await fs.readFile(r.asset.files.source, 'utf8')).toBe('W = 1');
-    const again = new Assets(path.join(dir, 'data'));
+    const again = new Assets(path.join(dir, 'data'), path.join(dir, 'models'));
     await again.init();
     expect(again.get('schrank-eiche').materials).toEqual(['Eiche']);
   });

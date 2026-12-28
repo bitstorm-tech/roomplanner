@@ -1,3 +1,4 @@
+import type { AssetLookup, FurnitureModel } from './assets.ts';
 import type { Furniture, Project, Room, Vec2 } from './model.ts';
 import { add, ceilingHeightAt, dot, mul, norm, pointInPolygon, round, segmentsCross, sub, wallFrame, wallHoles } from './geometry.ts';
 
@@ -41,6 +42,26 @@ export function wallBehind(room: Room, f: Furniture): { index: number; offset: n
     if (!best || Math.abs(distance) < Math.abs(best.distance)) best = { index, offset: round(mid - f.size[0] / 2, 4), distance: round(distance, 4) };
   });
   return best;
+}
+
+/** Wechselt Modell, Version oder Werte. Das Möbel bleibt an seiner Wand, auch wenn es tiefer oder schmaler wird. */
+export function changeModel(room: Room, f: Furniture, next: FurnitureModel) {
+  const behind = wallBehind(room, f);
+  Object.assign(f, next);
+  if (!next.params) delete f.params;
+  if (behind) Object.assign(f, placeAtWall(room, behind.index, f.size, behind.offset, behind.distance));
+}
+
+/** Bringt aufgestellte Möbel auf den aktuellen Stand ihrer Modelldateien. Ohne Änderung kommt dasselbe Projekt zurück. */
+export function refreshFurniture(p: Project, assets?: AssetLookup): Project {
+  let copy: Project | null = null;
+  p.rooms.forEach((r, i) => r.furniture.forEach((f, k) => {
+    const next = assets?.current(f);
+    if (!next || (next.version === f.version && next.name === f.name && next.size.every((v, c) => v === f.size[c]))) return;
+    copy ??= structuredClone(p);
+    changeModel(copy.rooms[i], copy.rooms[i].furniture[k], next);
+  }));
+  return copy ?? p;
 }
 
 /** Nimmt Möbel mit, wenn sich die Wand dahinter verschiebt. */

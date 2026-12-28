@@ -26,8 +26,8 @@ Danach <http://localhost:4400> öffnen. Geänderter Code wird im laufenden Betri
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
 | `PORT` | `4400` | Port des Servers |
-| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON) und des Möbelkatalogs (`assets`), Gelöschtes liegt darin unter `geloescht` |
-| `BLENDER_PATH` | automatisch gesucht | Pfad zu Blender, den Agenten für neue Möbelmodelle genannt bekommen |
+| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON) und importierter GLB-Modelle (`assets`), Gelöschtes liegt darin unter `geloescht` |
+| `BLENDER_PATH` | automatisch gesucht | Pfad zu Blender, den Agenten für weiche und frei geformte Möbel genannt bekommen |
 
 Der Server nimmt nur Verbindungen vom eigenen Rechner an.
 
@@ -62,14 +62,16 @@ Wichtige Werkzeuge: `get_scene` liest den Stand, `create_room`, `add_opening` un
 
 ## Möbelkatalog
 
-Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Er liegt unter `data/assets/` und damit nicht im Repository.
+Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.
 
 1. Der Agent sucht mit `list_assets`. Fehlt das Möbel, nennt die Antwort die nächsten Schritte.
-2. `get_asset_guide` erklärt das Modellieren in Blender, mit Beispielskript.
-3. `import_asset` prüft die GLB-Datei (Maße, Nullpunkt, Materialien, Texturen) und nimmt sie auf. Das Blender-Skript wird für Varianten mit aufbewahrt.
+2. `get_asset_guide` erklärt Baukasten, Lage und Maße.
+3. Der Agent legt die Datei an. Sie erscheint sofort im Katalog, ohne Import, Neustart oder Build. Stimmen Maße oder Lage nicht, nennt `list_assets` die Mängel unter `broken`.
 4. `place_asset` stellt das Möbel an eine Wand oder frei in den Raum und meldet Zusammenstöße mit Wänden, Türen, Dachschrägen und anderen Möbeln.
 
-Versionen sind unveränderlich: Eine Überarbeitung bekommt eine neue Nummer, aufgestellte Möbel behalten ihre, bis `update_furniture` sie wechselt. Blender braucht nur, wer neue Modelle erstellt.
+Einstellbare Werte wie Breite, Türenzahl oder Farbe (`params`) gelten je aufgestelltem Möbel und lassen sich auch in der Seitenleiste ändern. Wer die Datei ändert, ändert alle aufgestellten Exemplare; frühere Fassungen bewahrt Git. Der Ordner ist Teil des öffentlichen Repositorys, Grundrisse in `data/` sind es nicht.
+
+Für Sofas, Kissen und fertige Herstellermodelle gibt es den Weg über GLB-Dateien, etwa aus Blender: `get_asset_guide` mit `kind: "blender"`, dann `import_asset`. Diese Modelle liegen unter `data/assets/` und haben unveränderliche Versionsnummern; aufgestellte Möbel behalten ihre, bis `update_furniture` sie wechselt.
 
 ## Konventionen
 
@@ -84,8 +86,9 @@ Versionen sind unveränderlich: Eine Überarbeitung bekommt eine neue Nummer, au
 | Ordner | Inhalt |
 | --- | --- |
 | `shared/` | Datenmodell, Geometrie, Befehle mit Prüfung, Möbel, Grundriss, Kamera, Texte für Agenten |
-| `server/` | HTTP, MCP, Speicherung, Möbelkatalog mit Import-Prüfung, Render-Aufträge |
+| `server/` | HTTP, MCP, Speicherung, Möbelkatalog mit Prüfung der Modelle, Render-Aufträge |
 | `src/render/` | Szene, Himmel und Sonne, Echtzeitansicht, Path-Tracing |
+| `src/models/` | Möbel, eine Datei je Möbel |
 | `src/ui/` | Oberfläche |
 | `scripts/textures.ts` | erzeugt die Oberflächentexturen (`bun run textures`) |
 

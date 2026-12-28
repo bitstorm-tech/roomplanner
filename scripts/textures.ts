@@ -120,6 +120,21 @@ const planks: Shader = (x, y, o) => {
   joint(Math.min(v, PLANK_W - v, u, PLANK_L - u), 0.0016, 0.0009, o);
 };
 
+const SHEET = 0.3, SHEETS = 8;
+/** Furnier: Blätter stoßen ohne Fuge aneinander, im Farbton aufeinander abgestimmt. x läuft entlang der Faser. */
+const veneer: Shader = (x, y, o) => {
+  const T = SHEET * SHEETS, blend = 0.3, row = mod(Math.floor(y / SHEET), SHEETS), seed = row * 37 + 411, v = y - Math.floor(y / SHEET) * SHEET - SHEET / 2;
+  const even = 0.86 / (0.86 + (hash(seed, 6) - 0.5) * 0.2);
+  wood(x, v, seed, o);
+  if (x > T - blend) {
+    // Am Ende in den Anfang übergehen, damit die Kachel nahtlos ist.
+    const q: Px = { r: 1, g: 1, b: 1, h: 0, rough: 0.8 }, t = smooth(T - blend, T, x);
+    wood(x - T, v, seed, q);
+    for (const k of ['r', 'g', 'b', 'h', 'rough'] as const) o[k] = lerp(o[k], q[k], t);
+  }
+  o.r *= even; o.g *= even; o.b *= even;
+};
+
 const STAVE = 0.1, RATIO = 6, CELLS = 24;
 const herringbone: Shader = (x, y, o) => {
   const i = Math.floor(x / STAVE), j = Math.floor(y / STAVE), fx = x - i * STAVE, fy = y - j * STAVE, k = mod(i - j, 2 * RATIO);
@@ -236,6 +251,7 @@ const jobs: [string, () => Promise<void>][] = [
   ['tile-metro', () => bake('tile-metro', 2048, 1.2, metro)],
   ['tile-60', () => bake('tile-60', 2048, 1.2, tile60)],
   ['planks', () => bake('planks', 4096, 4.8, planks)],
+  ['veneer', () => bake('veneer', 4096, SHEET * SHEETS, veneer)],
   ['herringbone', () => bake('herringbone', 2048, 2.4, herringbone)],
   ['carpet', () => bake('carpet', 1024, 0.6, carpet)],
 ];
@@ -244,7 +260,7 @@ const selected = jobs.filter(([name]) => !only.length || only.includes(name));
 if (selected.length === 1) await selected[0][1]();
 else {
   // Eine Textur je Prozess, ohne den Rechner vollständig auszulasten. Die aufwendigsten zuerst.
-  const heavy = ['planks', 'concrete', 'herringbone', 'brick', 'brick-painted', 'tile-60'];
+  const heavy = ['planks', 'veneer', 'concrete', 'herringbone', 'brick', 'brick-painted', 'tile-60'];
   const queue = selected.map(([name]) => name).sort((a, b) => Number(heavy.includes(b)) - Number(heavy.includes(a)) || heavy.indexOf(a) - heavy.indexOf(b));
   const worker = async () => {
     for (let name = queue.shift(); name; name = queue.shift()) {

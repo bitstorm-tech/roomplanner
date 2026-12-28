@@ -1,14 +1,14 @@
 /** Alle Texte für Agenten an einer Stelle, damit Anleitung, Suche und Fehlermeldungen dasselbe sagen. */
 
-const ASSET_RULE = 'Möbel immer zuerst mit list_assets suchen. Fehlt eines, get_asset_guide lesen, es nach den echten Maßen in Blender modellieren und mit import_asset aufnehmen. Keine Platzhalter und keine ähnlichen Modelle ohne Rückfrage.';
+const ASSET_RULE = 'Möbel immer zuerst mit list_assets suchen. Fehlt eines, get_asset_guide lesen und es nach den echten Maßen als eine TypeScript-Datei in src/models anlegen; es erscheint sofort im Katalog. Keine Platzhalter und keine ähnlichen Modelle ohne Rückfrage. Für Möbel nie Datenmodell, Befehle oder Oberfläche der App erweitern.';
 
 /** Nächster Schritt, wenn ein Möbel im Katalog fehlt. Steht in list_assets und in der Fehlermeldung von place_asset. */
-export function missingAssetHint(blender: string | null, similar: string[] = []): string {
+export function missingAssetHint(dir: string, similar: string[] = []): string {
   return [
     similar.length ? `Ähnlich, aber nur nach Rückfrage beim Menschen verwenden: ${similar.join(', ')}.` : '',
-    'Das Möbel muss erst modelliert werden: 1. get_asset_guide lesen. 2. Den Menschen nach fehlenden Maßen und Fotos fragen, nicht raten. 3. In Blender modellieren und als GLB exportieren. 4. import_asset. 5. place_asset.',
-    blender ? `Blender liegt auf diesem Rechner unter ${blender}.` : 'Blender wurde auf diesem Rechner nicht gefunden.',
-    'Kannst du Blender nicht ausführen, stelle keinen Ersatz auf, sondern sage dem Menschen, welches Modell fehlt.',
+    `Das Möbel muss erst modelliert werden: 1. get_asset_guide lesen. 2. Den Menschen nach fehlenden Maßen und Fotos fragen, nicht raten. 3. Eine TypeScript-Datei in ${dir} anlegen; der Dateiname wird zur Katalog-ID. 4. Mit list_assets prüfen, ob sie unter broken Mängel hat. 5. place_asset.`,
+    'Nur weiche oder frei geformte Möbel wie Sofas entstehen in Blender: get_asset_guide mit kind "blender", dann import_asset.',
+    'Kannst du keine Dateien anlegen, stelle keinen Ersatz auf, sondern sage dem Menschen, welches Modell fehlt.',
   ].filter(Boolean).join(' ');
 }
 
@@ -38,7 +38,7 @@ Du modellierst reale Räume. Der Mensch sieht jede Änderung sofort in der geöf
 - Jede Antwort enthält changed, notes, warnings und eine Kurzfassung der Räume. Fehler nennen code, message und meist einen hint mit gültigen Werten.
 - Mehrere Projekte: list_projects, create_project, open_project, duplicate_project, rename_project, delete_project. Es ist immer genau eines geöffnet, für alle Fenster und Agenten gemeinsam; alle anderen Werkzeuge wirken darauf.
 - undo macht den letzten Befehl oder die letzte Batch-Liste vollständig rückgängig.
-- Aufgestellte Möbel haben eigene IDs wie <raum>.<name>; mit update_furniture verschieben, mit delete_furniture entfernen. Der Katalog gilt für alle Projekte.
+- Aufgestellte Möbel haben eigene IDs wie <raum>.<name>; mit update_furniture verschieben und über params einstellen, mit delete_furniture entfernen. Der Katalog gilt für alle Projekte. Wer eine Datei in src/models ändert, ändert alle aufgestellten Exemplare.
 - render_view braucht ein geöffnetes Browserfenster der App. get_floorplan funktioniert immer.
 - Fehlen dir Maße, frage den Menschen, statt zu raten: Wandlängen, Raumhöhe, Lage und Größe von Türen und Fenstern, Brüstungshöhe, Himmelsrichtung.
 `;
@@ -128,19 +128,75 @@ for side in (-1, 1):
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_yup=True, export_apply=True, export_normals=True, export_materials="EXPORT", export_cameras=False, export_lights=False, export_animations=False)
 `;
 
-/** Ausführliche Anleitung für get_asset_guide. */
-export function assetGuide(blender: string | null): string {
-  return `# Fehlendes Möbel modellieren
-
-Der Katalog enthält nur echte Möbel des Menschen, so nah an der Wirklichkeit wie möglich. Kein Platzhalter, kein ungefähres Modell.
-
-## 1. Angaben sammeln
-Frage nach allem, was fehlt, bevor du modellierst:
+const QUESTIONS = `Frage nach allem, was fehlt, bevor du modellierst:
 - Gesamtmaße: Breite, Tiefe (einschließlich Griffen), Höhe (einschließlich Füßen).
 - Aufteilung: Zahl und Breite von Türen, Schubladen und Fächern, Sockel oder Füße, Fugen.
 - Griffe: Form, Maße, genaue Lage.
 - Material und Farbe jeder sichtbaren Fläche, Glanzgrad, Richtung der Maserung.
-- Fotos: von vorne, schräg, Details von Griff, Kante und Oberfläche. Bei gekauften Möbeln Hersteller und Modell.
+- Fotos: von vorne, schräg, Details von Griff, Kante und Oberfläche. Bei gekauften Möbeln Hersteller und Modell.`;
+
+/** Anleitung für Möbel als TypeScript-Datei. api und example kommen aus dem Quellcode, damit sie nie veralten. */
+export function codeGuide(dir: string, api: string, example: string): string {
+  return `# Fehlendes Möbel als Code modellieren
+
+Der Katalog enthält nur echte Möbel des Menschen, so nah an der Wirklichkeit wie möglich. Kein Platzhalter, kein ungefähres Modell.
+Sofas, Kissen, Matratzen und frei geformte Stühle wirken aus einfachen Körpern schnell künstlich. Dafür get_asset_guide mit kind "blender" lesen.
+
+## 1. Angaben sammeln
+${QUESTIONS}
+
+## 2. Eine Datei anlegen
+Ein Möbel ist genau eine Datei: ${dir}/<id>.ts mit "export default defineModel({ … })".
+- Der Dateiname wird zur Katalog-ID: Kleinbuchstaben, Ziffern und -, z. B. schrank-eiche.ts.
+- Kein Import, keine Anmeldung, kein Neustart, keine Änderung an anderen Dateien der App.
+- Hilfsteile, die mehrere Möbel nutzen, gehören in einen Unterordner von src/models.
+- Three.js nicht importieren, sondern THREE aus dem Baukasten verwenden. "import type" ist erlaubt.
+- Der Ordner ist öffentlich: in Name, Beschreibung und source keine Adressen oder Namen von Menschen.
+
+Lage und Maße (werden geprüft):
+- Meter. Von vorne gesehen: x nach rechts mit 0 in der Mitte, y vom Boden (0) nach oben, z von der Rückseite (0) nach vorne.
+- Auch Hängeschränke beginnen bei y = 0; die Höhe über dem Boden setzt place_asset mit elevation.
+- size und gebaute Form müssen auf 1 cm übereinstimmen, mit den Vorgaben und mit jedem einzelnen Grenzwert der params.
+
+Einstellbare Werte (params):
+- Nur aufnehmen, was es bei diesem Möbel wirklich in Varianten gibt oder der Mensch ausprobieren will. Ein Einzelstück braucht keine: params: {}.
+- Maße width, depth und height nennen, dann findet list_assets das Möbel auch nach Maß.
+- min und max so wählen, dass jeder Wert zusammen mit den übrigen Vorgaben funktioniert. Passen Werte nicht zusammen, in size einen Error mit verständlichem Text werfen.
+
+Damit es echt aussieht:
+- Bauteile einzeln mit echter Materialstärke (Platten meist 16 bis 22 mm), Fugen von 2 bis 4 mm zwischen Fronten.
+- box und extrude brechen Kanten von selbst. Eine größere Fase nur, wo das Möbel sie hat.
+- Die Maserung läuft entlang der längsten Seite des Bauteils. Wo das nicht stimmt, grain angeben.
+- Teile, die sich berühren, nicht in derselben Ebene enden lassen, sonst flimmern die Flächen.
+- Innenleben nur bauen, wenn man es sieht, etwa hinter Glas oder in offenen Fächern.
+
+## 3. Prüfen und aufstellen
+1. list_assets aufrufen. Steht die Datei unter broken, nennt problems die Mängel mit Zeile oder Maß.
+2. place_asset, dann render_view. Mit den Fotos vergleichen: Proportionen, Fugen, Griffe, Farbe, Glanz.
+3. Zum Verbessern die Datei ändern. Alle aufgestellten Exemplare folgen sofort.
+4. Zum Schluss "bun run typecheck" ausführen und die Datei nach den Regeln des Repositorys committen.
+
+## Baukasten (src/render/defineModel.ts)
+\`\`\`ts
+${api.trim()}
+\`\`\`
+
+## Beispiel (src/example/kleiderschrank.ts)
+\`\`\`ts
+${example.trim()}
+\`\`\`
+`;
+}
+
+/** Anleitung für weiche und frei geformte Möbel. */
+export function blenderGuide(blender: string | null): string {
+  return `# Möbel in Blender modellieren
+
+Nebenweg für weiche und frei geformte Möbel. Alles aus Platten, Leisten und Rohren gehört als Code nach src/models, siehe get_asset_guide ohne kind.
+Der Katalog enthält nur echte Möbel des Menschen, so nah an der Wirklichkeit wie möglich. Kein Platzhalter, kein ungefähres Modell.
+
+## 1. Angaben sammeln
+${QUESTIONS}
 
 ## 2. In Blender modellieren
 ${blender ? `Blender: ${blender}` : 'Blender wurde auf diesem Rechner nicht gefunden. Bitte den Menschen, es zu installieren (blender.org) oder BLENDER_PATH zu setzen.'}

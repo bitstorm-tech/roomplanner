@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AssetLookup } from './assets.ts';
 import type { Finish, Furniture, Opening, Project, Room, Vec2, Wall } from './model.ts';
-import { furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
+import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import {
   add, bounds, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
@@ -66,6 +66,7 @@ const openingShared = {
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
 const assetRef = z.string().describe('Katalog-ID aus list_assets, z. B. "schrank-eiche".');
+const modelParams = z.record(z.string(), z.union([z.number(), z.string(), z.boolean(), z.null()])).optional();
 const furnitureShared = {
   offset: z.number().min(-10).max(100).optional().describe('Mit wall: Abstand der linken Möbelkante vom linken Wandende, von innen gesehen. In Metern.'),
   offsetRight: z.number().min(-10).max(100).optional().describe('Alternativ: Abstand der rechten Möbelkante vom rechten Wandende. In Metern.'),
@@ -580,21 +581,22 @@ export const COMMANDS: Command[] = [
       'Gibt es das Modell noch nicht, erklärt die Fehlermeldung, wie es entsteht. Zusammenstöße mit Wänden, Türen, Dachschrägen und anderen Möbeln stehen in warnings.',
     input: z.strictObject({
       asset: assetRef,
-      version: z.int().min(1).optional().describe('Ohne Angabe die neueste.'),
+      params: modelParams.describe('Werte einstellbarer Modelle, z. B. {"width": 1.2, "doors": 3}. Welche es gibt, zeigt list_assets unter params. Ohne Angabe gelten die Vorgaben.'),
+      version: z.int().min(1).optional().describe('Nur bei importierten GLB-Modellen: Versionsnummer, ohne Angabe die neueste.'),
       id: id.optional().describe('Eigener Kurzname, z. B. "kleiderschrank". Wird zu <raum>.<id>.'),
       wall: wallRef.optional(),
       room: roomRef.optional().describe('Raum-ID, nötig beim freien Aufstellen mit at.'),
       ...furnitureShared,
     }),
-    run(ctx, { asset, version, id: own, wall, room: ref, ...pos }) {
+    run(ctx, { asset, version, params, id: own, wall, room: ref, ...pos }) {
       // Zuerst das Modell: Fehlt es, ist das der wichtigste Hinweis.
-      const meta = ctx.assets.get(asset, version);
+      const model = ctx.assets.choose(asset, { version, params });
       if (!wall && !(ref && pos.at)) throw new CommandError('position_required', 'Es fehlt, wo das Möbel stehen soll.', 'wall angeben oder room zusammen mit at.');
       const room = wall ? getWall(ctx.project, wall).room : getRoom(ctx.project, ref!);
       if (ref && getRoom(ctx.project, ref) !== room) throw new CommandError('wall_not_found', `Wand "${wall}" gehört nicht zum Raum "${ref}".`);
       const taken = (s: string) => [...room.walls, ...room.openings, ...room.furniture].some((x) => x.id === s);
       if (own && taken(`${room.id}.${own}`)) throw new CommandError('id_taken', `Die ID "${room.id}.${own}" ist schon vergeben.`);
-      const f: Furniture = { id: own ? `${room.id}.${own}` : unique(`${room.id}.${meta.id}`, taken), asset: meta.id, version: meta.version, name: meta.name, size: meta.size, position: [0, 0], elevation: 0, rotation: 0 };
+      const f: Furniture = { id: own ? `${room.id}.${own}` : unique(`${room.id}.${asset}`, taken), ...model, position: [0, 0], elevation: 0, rotation: 0 };
       placeFurniture(room, f, pos, wall);
       room.furniture.push(f);
       ctx.changed.add(room.id).add(f.id);
@@ -603,17 +605,12 @@ export const COMMANDS: Command[] = [
 
   define({
     name: 'update_furniture',
-    title: 'Möbel verschieben oder drehen',
-    description: 'Ändert die Lage eines aufgestellten Möbels oder wechselt auf eine andere Version seines Modells. Nur angegebene Felder ändern sich. Größe und Aussehen gehören zum Modell und lassen sich hier nicht ändern; dafür mit import_asset eine neue Version anlegen.',
-    input: z.strictObject({ furniture: furnitureRef, wall: wallRef.optional().describe('An eine Wand desselben Raums stellen.'), version: z.int().min(1).optional().describe('Andere Version des Modells aus dem Katalog.'), ...furnitureShared }),
-    run(ctx, { furniture: ref, wall, version, ...pos }) {
+    title: 'Möbel verschieben, drehen oder einstellen',
+    description: 'Ändert die Lage eines aufgestellten Möbels, seine einstellbaren Werte (params) oder die Version eines GLB-Modells. Nur angegebene Felder ändern sich. Alles andere an Größe und Aussehen gehört zum Modell: Bei Modellen als Code die Datei in src/models bearbeiten, das wirkt auf alle aufgestellten Exemplare; bei GLB-Modellen mit import_asset eine neue Version anlegen.',
+    input: z.strictObject({ furniture: furnitureRef, wall: wallRef.optional().describe('An eine Wand desselben Raums stellen.'), params: modelParams.describe('Einstellbare Werte ändern, nicht genannte bleiben. null stellt die Vorgabe wieder her.'), version: z.int().min(1).optional().describe('Nur bei GLB-Modellen: andere Version aus dem Katalog.'), ...furnitureShared }),
+    run(ctx, { furniture: ref, wall, version, params, ...pos }) {
       const { room, furniture: f } = getFurniture(ctx.project, ref);
-      if (version !== undefined) {
-        const meta = ctx.assets.get(f.asset, version), behind = wallBehind(room, f);
-        Object.assign(f, { version: meta.version, name: meta.name, size: meta.size });
-        // An der Wand bleiben, auch wenn die neue Version tiefer oder schmaler ist.
-        if (behind) Object.assign(f, placeAtWall(room, behind.index, f.size, behind.offset, behind.distance));
-      }
+      if (version !== undefined || params) changeModel(room, f, ctx.assets.choose(f.asset, { version, params, previous: f.params }));
       placeFurniture(room, f, pos, wall);
       ctx.changed.add(room.id).add(f.id);
     },
@@ -714,7 +711,7 @@ export function parseArgs<T extends z.ZodType>(schema: T, args: unknown, label: 
 }
 
 /** Im Browser gibt es keinen Katalog; dort laufen nur Vorschauen ohne Modellwechsel. */
-const NO_ASSETS: AssetLookup = { get() { throw new CommandError('assets_unavailable', 'Der Möbelkatalog steht hier nicht zur Verfügung.'); } };
+const NO_ASSETS: AssetLookup = { choose() { throw new CommandError('assets_unavailable', 'Der Möbelkatalog steht hier nicht zur Verfügung.'); }, current: () => null };
 
 /** Führt Befehle atomar aus: Scheitert einer, bleibt das Projekt unverändert. */
 export function execute(project: Project, calls: CommandCall[], assets: AssetLookup = NO_ASSETS): ExecuteResult {

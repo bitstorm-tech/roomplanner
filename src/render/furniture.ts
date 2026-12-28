@@ -4,6 +4,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { assetUrl } from '../../shared/assets.ts';
 import type { Furniture } from '../../shared/model.ts';
 import { axes } from '../../shared/furniture.ts';
+import type { Model } from './defineModel.ts';
+import { buildModel } from './kit.ts';
 
 interface Part { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; glass: boolean }
 
@@ -14,14 +16,15 @@ manager.setURLModifier((url) => {
   throw new Error('Das Modell verweist auf fremde Dateien.');
 });
 const loader = new GLTFLoader(manager);
-/** Modelle ändern sich nie und werden von allen Exemplaren geteilt. */
+/** GLB-Modelle ändern sich nie und werden von allen Exemplaren geteilt. */
 const models = new Map<string, Promise<Part[]>>();
 const metals = new Set<THREE.MeshStandardMaterial>();
 /** Metalle aller geladenen Modelle; sie brauchen in der Echtzeitansicht eine gespiegelte Umgebung. */
 export const furnitureMetals = () => [...metals];
 
-function load(f: Furniture): Promise<Part[]> {
+async function load(f: Furniture): Promise<Part[]> {
   const url = assetUrl(f.asset, f.version);
+  if (typeof f.version === 'string') return buildCode(url, f);
   let p = models.get(url);
   if (!p) {
     p = loader.loadAsync(url).then(({ scene }) => split(scene));
@@ -29,6 +32,17 @@ function load(f: Furniture): Promise<Part[]> {
     models.set(url, p);
   }
   return p;
+}
+
+/** Modell als Code. Jedes Exemplar hat eigene Geometrie, weil sich die eingestellten Werte unterscheiden können. */
+async function buildCode(url: string, f: Furniture): Promise<Part[]> {
+  const { default: model } = (await import(/* @vite-ignore */ url)) as { default: Model };
+  const { meshes, textures } = buildModel(model, f.params ?? {});
+  await textures();
+  return meshes.map(({ geometry, material }) => {
+    if (material.metalness > 0.5) metals.add(material);
+    return { geometry, material, glass: material.transmission > 0.5 };
+  });
 }
 
 /** Fasst alle Bauteile eines Modells je Material zusammen, in der einheitlichen Form, die der Path-Tracer erwartet. */
@@ -77,7 +91,7 @@ export async function buildFurniture(f: Furniture, userData: object): Promise<{ 
   for (const p of await load(f)) {
     const mesh = new THREE.Mesh(p.geometry, p.material);
     mesh.castShadow = mesh.receiveShadow = !p.glass;
-    Object.assign(mesh.userData, userData, { sharedGeometry: true });
+    Object.assign(mesh.userData, userData, { sharedGeometry: typeof f.version === 'number' });
     if (p.glass) { (mesh as any).visibleToShadowRays = false; glass.push(mesh); }
     group.add(mesh);
   }
