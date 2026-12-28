@@ -55,13 +55,13 @@ const openingShared = {
   width: meters(0.2, 20, 'Breite der Maueröffnung einschließlich Rahmen.').optional(),
   height: meters(0.2, 10, 'Höhe der Maueröffnung einschließlich Rahmen.').optional(),
   sill: meters(0, 8, 'Brüstungshöhe: Unterkante der Öffnung über dem Boden. 0 bei Türen und bodentiefen Fenstern.').optional(),
-  style: z.enum(['flush', 'panel', 'glass']).optional().describe('Türblatt: glatt, Kassette oder Glasausschnitt.'),
+  style: z.enum(['flush', 'panel', 'glass', 'glass-block']).optional().describe('Türblatt: glatt, Kassette oder Glasausschnitt. Fenster: flush für Flügel oder glass-block für Glasbausteine im automatischen 25-cm-Raster.'),
   leaves: z.int().min(1).max(6).optional().describe('Zahl der Flügel. Tür: 1 oder 2, Fenster: 1 bis 6.'),
   hinge: z.enum(['left', 'right']).optional().describe('Seite der Bänder, von innen gesehen.'),
   swing: z.enum(['in', 'out']).optional().describe('Tür öffnet in den Raum (in) oder aus ihm heraus (out).'),
   open: z.number().min(0).max(120).optional().describe('Öffnungswinkel der Tür in Grad, 0 = geschlossen.'),
   color: color.optional().describe('Farbe des Türblatts.'),
-  frameColor: color.optional().describe('Farbe von Zarge oder Fensterrahmen.'),
+  frameColor: color.optional().describe('Farbe von Zarge, Fensterrahmen oder Glasbausteinfugen.'),
 };
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
@@ -209,6 +209,7 @@ export function validate(p: Project): string[] {
       if (Math.min(...top.map((t) => t[1])) < 0) throw new CommandError('slope_too_low', `Die Dachschräge reicht an Wand "${wall.id}" unter den Boden.`, 'Winkel verkleinern oder kneeHeight vergrößern.');
       const own = room.openings.filter((o) => o.wall === wall.id);
       for (const o of own) {
+        if (o.style === 'glass-block' && o.type !== 'window') throw new CommandError('invalid_style', 'Glasbausteine sind nur bei Fenstern möglich.');
         if (o.offset < -EPS || o.offset + o.width > L + EPS)
           throw new CommandError('opening_outside_wall', `"${o.id}" (Breite ${o.width} m, offset ${round(o.offset)} m) passt nicht in Wand "${wall.id}" mit ${round(L)} m Länge.`, o.width > L + EPS ? `width darf höchstens ${round(L)} sein.` : `offset muss zwischen 0 und ${round(L - o.width)} liegen.`);
         const free = Math.min(heightOnTop(top, o.offset), heightOnTop(top, o.offset + o.width));

@@ -15,6 +15,12 @@ export const EPS = 1e-6;
 /** Bis zu diesem Abstand gelten zwei parallele Innenflächen als eine gemeinsame Wand. */
 export const MAX_SHARED_GAP = 0.6;
 
+/** Ganze Steine im 25-cm-Richtmaß, gleichmäßig auf die lichte Öffnung verteilt. */
+export function glassBlockGrid(o: Pick<Opening, 'width' | 'height'>) {
+  const columns = Math.max(1, Math.round(o.width / 0.25)), rows = Math.max(1, Math.round(o.height / 0.25));
+  return { columns, rows, pitchX: o.width / columns, pitchY: o.height / rows };
+}
+
 /** Vorzeichenbehaftete Fläche, positiv bei Lauf gegen den Uhrzeigersinn. */
 export function signedArea(p: Vec2[]): number {
   let a = 0;

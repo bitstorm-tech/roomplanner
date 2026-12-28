@@ -88,6 +88,8 @@ export const facade = () => once('facade', () => new THREE.MeshPhysicalMaterial(
 export const plinth = () => once('plinth', () => new THREE.MeshPhysicalMaterial({ color: '#d9d6d0', roughness: 0.95 }));
 export const glass = () => once('glass', () => new THREE.MeshPhysicalMaterial({ color: '#f4faf7', transmission: 1, thickness: 0, roughness: 0, ior: 1.5, side: THREE.DoubleSide }));
 export const satinGlass = () => once('satin', () => new THREE.MeshPhysicalMaterial({ color: '#eef4f1', transmission: 1, thickness: 0, roughness: 0.45, ior: 1.5, side: THREE.DoubleSide }));
+export const blockGlass = () => once('block-glass', () => new THREE.MeshPhysicalMaterial({ color: '#eaf2eb', transmission: 0.98, thickness: 0.08, roughness: 0.1, ior: 1.51, side: THREE.DoubleSide }));
+export const mortar = (hex: string) => once(`mortar${hex}`, () => new THREE.MeshPhysicalMaterial({ color: lacquerColor(hex), roughness: 0.92 }));
 
 /** Farbe eines Temperaturstrahlers, auf Leuchtdichte 1 normiert. */
 export function kelvinColor(k: number): THREE.Color {

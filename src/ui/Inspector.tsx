@@ -4,7 +4,7 @@ import { MATERIAL_BY_ID, MATERIALS, type SurfaceKind } from '../../shared/materi
 import { getFurniture, getOpening, getWall } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { wallBehind } from '../../shared/furniture.ts';
-import { interiorPoint, round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
+import { glassBlockGrid, interiorPoint, round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
 import type { CatalogItem } from '../api.ts';
 import { Color, Num, Section, Select, Text } from './fields.tsx';
 import type { Selection } from './Plan.tsx';
@@ -137,6 +137,7 @@ function WallPanel({ project, catalog, room, wall, index, run, onSelect }: { pro
 const TITLE = { door: 'Tür', window: 'Fenster', passage: 'Durchgang' };
 
 function OpeningPanel({ room, o, run, onSelect }: { room: Room; o: Opening; run: Run; onSelect: (s: Selection) => void }) {
+  const blocks = o.style === 'glass-block' ? glassBlockGrid(o) : null;
   const set = (args: object) => run('update_opening', { opening: o.id, ...args }), L = wallFrame(room, room.walls.findIndex((w) => w.id === o.wall)).length;
   return (
     <>
@@ -153,10 +154,13 @@ function OpeningPanel({ room, o, run, onSelect }: { room: Room; o: Opening; run:
       {o.type !== 'passage' && (
         <Section title="Ausführung">
           {o.type === 'door' && <Select label="Türblatt" value={o.style} options={[['flush', 'glatt'], ['panel', 'Kassette'], ['glass', 'mit Glas']]} onChange={(style) => set({ style })} />}
-          <Select label="Flügel" value={String(o.leaves)} options={(o.type === 'door' ? [1, 2] : [1, 2, 3, 4, 5, 6]).map((n) => [String(n), String(n)])} onChange={(n) => set({ leaves: Number(n) })} />
-          <Select label="Bänder" value={o.hinge} options={[['left', 'links'], ['right', 'rechts']]} onChange={(hinge) => set({ hinge })} />
+          {o.type === 'window' && <Select label="Bauart" value={blocks ? 'glass-block' : 'flush'} options={[['flush', 'Flügelfenster'], ['glass-block', 'Glasbausteine']]} onChange={(style) => set({ style })} />}
+          {blocks ? <p>Raster {blocks.columns} × {blocks.rows} · automatisch nach Öffnungsmaß</p> : <>
+            <Select label="Flügel" value={String(o.leaves)} options={(o.type === 'door' ? [1, 2] : [1, 2, 3, 4, 5, 6]).map((n) => [String(n), String(n)])} onChange={(n) => set({ leaves: Number(n) })} />
+            <Select label="Bänder" value={o.hinge} options={[['left', 'links'], ['right', 'rechts']]} onChange={(hinge) => set({ hinge })} />
+          </>}
           {o.type === 'door' && <><Select label="Öffnet" value={o.swing} options={[['in', 'in den Raum'], ['out', 'nach außen']]} onChange={(swing) => set({ swing })} /><Num label="Geöffnet" value={o.open} unit="°" digits={0} step={5} min={0} max={120} onCommit={(open) => set({ open })} /><Color label="Türfarbe" value={o.color} onCommit={(color) => set({ color })} /></>}
-          <Color label={o.type === 'door' ? 'Zarge' : 'Rahmen'} value={o.frameColor} onCommit={(frameColor) => set({ frameColor })} />
+          <Color label={blocks ? 'Fugen' : o.type === 'door' ? 'Zarge' : 'Rahmen'} value={o.frameColor} onCommit={(frameColor) => set({ frameColor })} />
         </Section>
       )}
       <button className="danger" onClick={() => run('delete_opening', { opening: o.id }).then(() => onSelect({ room: room.id, wall: o.wall }))}>{TITLE[o.type]} entfernen</button>

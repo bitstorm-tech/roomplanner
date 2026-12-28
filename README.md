@@ -77,6 +77,7 @@ Versionen sind unveränderlich: Eine Überarbeitung bekommt eine neue Nummer, au
 - Raummaße sind lichte Innenmaße, Wanddicken kommen außen dazu.
 - Möbel: Vorderseite zeigt bei Drehung 0 nach −y, gedreht wird gegen den Uhrzeigersinn.
 - Wände heißen `<raum>.w1`, `.w2` … im Uhrzeigersinn. Links und rechts gelten von innen gesehen.
+- Für Glasbausteine am Fenster unter **Ausführung → Bauart** „Glasbausteine“ wählen oder bei `add_opening` bzw. `update_opening` den Wert `style: "glass-block"` setzen. Das Raster passt sich in Schritten von etwa 25 cm an Breite und Höhe an. `frameColor` bestimmt die Fugenfarbe. Mit `style: "flush"` wechselt das Fenster zurück zu Flügeln.
 
 ## Aufbau
 

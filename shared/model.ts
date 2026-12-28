@@ -32,8 +32,8 @@ export interface Opening {
   height: number;
   /** Unterkante über dem Boden. */
   sill: number;
-  /** Tür: flush, panel, glass. Ohne Bedeutung bei Fenster und Durchgang. */
-  style: 'flush' | 'panel' | 'glass';
+  /** Türen: flush, panel, glass. Fenster: flush oder glass-block. */
+  style: 'flush' | 'panel' | 'glass' | 'glass-block';
   /** Flügelzahl bei Tür (1 oder 2) und Fenster (1 bis 6). */
   leaves: number;
   hinge: 'left' | 'right';

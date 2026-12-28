@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { Project, Room, Vec2 } from '../../shared/model.ts';
 import { ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
 import { buildFurniture } from './furniture.ts';
+import { buildGlassBlocks } from './glassBlocks.ts';
 import { Faces, Parts, type P3 } from './geometry.ts';
 import { aluminium, facade, glass, kelvinColor, lacquer, plinth, rubber, satinGlass, sectionCut, steel, surfaceMaterial } from './materials.ts';
 import { LUX_PER_UNIT } from './sky.ts';
@@ -199,6 +200,7 @@ function pane(g: THREE.Object3D, m: THREE.Material, x0: number, x1: number, y0: 
 }
 
 function buildWindow(g: THREE.Object3D, h: WallHole, data: object, out: BuiltScene) {
+  if (h.opening.style === 'glass-block') return buildGlassBlocks(g, h, data);
   const o = h.opening, x0 = h.from, x1 = h.to, y0 = h.bottom, y1 = h.top, D = h.depth, white = lacquer(o.frameColor), parts = new Parts();
   const fd = Math.min(0.072, Math.max(0.03, D * 0.8)), setback = Math.min(0.1, Math.max(0, (D - fd) * 0.4)), zo = -D + setback, zi = zo + fd, fw = 0.052;
   parts.frame(white, x0, x1, y0, y1, fw, zo, zi, 0.004);

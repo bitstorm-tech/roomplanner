@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { emptyProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall } from '../shared/commands.ts';
-import { ceilingHeightAt, ceilingPieces, outerCorners, signedArea, sunPosition, wallFacing, wallFrame, wallHoles, wallTop } from '../shared/geometry.ts';
+import { ceilingHeightAt, ceilingPieces, glassBlockGrid, outerCorners, signedArea, sunPosition, wallFacing, wallFrame, wallHoles, wallTop } from '../shared/geometry.ts';
 import { describeProject } from '../shared/describe.ts';
 import { resolveView } from '../shared/camera.ts';
 
@@ -75,6 +75,20 @@ describe('Wände', () => {
 
 describe('Öffnungen', () => {
   const room = c('create_room', { name: 'A', id: 'a', size: { width: 5, depth: 4 } });
+  it('setzt Glasbausteine in ein bestehendes Fenster und bewahrt die Flügelzahl beim Wechsel zurück', () => {
+    const p = run([room, c('add_opening', { type: 'window', wall: 'a.w1', width: 0.99, height: 0.49, leaves: 2 })]).project;
+    const original = p.rooms[0].openings[0], opening = original.id;
+    const q = run([c('update_opening', { opening, style: 'glass-block' })], p).project;
+    const field = q.rooms[0].openings[0];
+    expect(field).toEqual({ ...original, style: 'glass-block' });
+    expect(glassBlockGrid(field)).toEqual({ columns: 4, rows: 2, pitchX: 0.2475, pitchY: 0.245 });
+    expect(run([c('update_opening', { opening, style: 'flush' })], q).project.rooms[0].openings[0]).toEqual(original);
+  });
+  it('erlaubt Glasbausteine nur für Fenster', () => {
+    for (const type of ['door', 'passage']) {
+      expect(code(() => run([room, c('add_opening', { type, wall: 'a.w1', style: 'glass-block' })]))).toBe('invalid_style');
+    }
+  });
   it('positioniert von links, rechts und mittig', () => {
     const { project: p } = run([room, c('add_opening', { type: 'window', wall: 'a.w2', offsetRight: 0.5, width: 1 }), c('add_opening', { type: 'door', wall: 'a.w4' })]);
     expect(p.rooms[0].openings[0].offset).toBeCloseTo(3.5);
