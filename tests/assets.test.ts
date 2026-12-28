@@ -110,6 +110,22 @@ describe('Import', () => {
     expect((await failure(add({ sourceFile: await file('geheim.txt', 'x') }))).code).toBe('wrong_file_type');
   });
 
+  it('hält präparierten Dateien stand', async () => {
+    const box = [{ min: [-0.5, -0.6, 0], max: [0.5, 0, 2] }], message = async (change: (j: any) => void) => (await failure(add({}, glb(box, change)))).message;
+    // Endlosschleife über einen Zähler ohne Daten dahinter
+    expect(await message((j) => { j.bufferViews[0].byteStride = 0; j.accessors[0].count = 1e15; })).toContain('beschädigt');
+    expect(await message((j) => { j.accessors[0].count = 1e9; })).toContain('mehr als 500000');
+    // 2^40 Besuche ohne die Regel "ein Knoten, ein Elternteil"
+    expect(await message((j) => { j.nodes = Array.from({ length: 41 }, (_, i) => (i < 40 ? { children: [i + 1, i + 1] } : { mesh: 0 })); })).toContain('Objekthierarchie');
+    for (const mode of [5, 6]) expect(await message((j) => { j.meshes[0].primitives.push({ ...j.meshes[0].primitives[0], mode }); })).toContain('Dreiecksstreifen');
+    // Zweiter JSON-Abschnitt und angehängte Daten
+    const good = cabinet(), chunk = good.subarray(12, 20 + good.readUInt32LE(12)), twice = Buffer.concat([good, chunk]);
+    expect((await failure(add({}, twice))).message).toContain('überzählige Daten');
+    twice.writeUInt32LE(twice.length, 8);
+    expect((await failure(add({}, twice))).message).toContain('unerwarteten Aufbau');
+    expect(assets.latest()).toEqual([]);
+  });
+
   it('legt Überarbeitungen als neue Version an und lässt Aufgestelltes unverändert', async () => {
     await add();
     await tool('place_asset', { asset: 'schrank-eiche', wall: 'a.w2', align: 'left' });

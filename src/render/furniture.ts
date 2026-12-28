@@ -7,7 +7,13 @@ import { axes } from '../../shared/furniture.ts';
 
 interface Part { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; glass: boolean }
 
-const loader = new GLTFLoader();
+/** Modelle sind in sich geschlossen. Verweist eines doch nach außen, wird nichts nachgeladen. */
+const manager = new THREE.LoadingManager();
+manager.setURLModifier((url) => {
+  if (url.startsWith('blob:') || url.startsWith('/api/assets/')) return url;
+  throw new Error('Das Modell verweist auf fremde Dateien.');
+});
+const loader = new GLTFLoader(manager);
 /** Modelle ändern sich nie und werden von allen Exemplaren geteilt. */
 const models = new Map<string, Promise<Part[]>>();
 const metals = new Set<THREE.MeshStandardMaterial>();

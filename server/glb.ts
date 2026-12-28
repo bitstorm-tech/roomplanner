@@ -4,6 +4,8 @@ import type { Vec3 } from '../shared/model.ts';
 import { round } from '../shared/geometry.ts';
 
 export const MAX_BYTES = 60_000_000, MAX_TRIANGLES = 500_000, MAX_TEXTURE = 4096;
+/** Größe der Indextypen in Byte. */
+const INDEX_BYTES: Record<number, number> = { 5121: 1, 5123: 2, 5125: 4 };
 /** Zulässige Abweichung von Maßen und Nullpunkt in Metern. */
 const TOLERANCE = 0.01, ORIGIN = 0.005;
 /** Erweiterungen, die der Renderer ohne Zusatzdateien versteht. */
@@ -36,17 +38,21 @@ const invalid = (message: string, hint?: string) => new CommandError('asset_inva
 function parse(file: Buffer): { json: any; bin: Buffer } {
   if (file.length < 20 || file.readUInt32LE(0) !== 0x46546c67) throw invalid('Die Datei ist keine GLB-Datei.', "In Blender mit export_format='GLB' exportieren.");
   if (file.readUInt32LE(4) !== 2) throw invalid('Nur glTF 2.0 wird unterstützt.');
-  let json: any = null, bin: Buffer = Buffer.alloc(0);
-  for (let at = 12; at + 8 <= file.length; ) {
+  if (file.readUInt32LE(8) !== file.length) throw invalid('Die GLB-Datei ist unvollständig oder enthält überzählige Daten.', 'Export wiederholen und erst danach importieren.');
+  let json: any = null, bin: Buffer | null = null;
+  // Streng nach Spezifikation: zuerst genau ein JSON-, dann höchstens ein BIN-Abschnitt. Sonst könnte der Browser etwas anderes lesen als diese Prüfung.
+  for (let at = 12, part = 0; at < file.length; part++) {
+    if (at + 8 > file.length) throw invalid('Die GLB-Datei ist beschädigt.');
     const length = file.readUInt32LE(at), type = file.readUInt32LE(at + 4), body = file.subarray(at + 8, at + 8 + length);
     if (body.length < length) throw invalid('Die GLB-Datei ist unvollständig.', 'Export wiederholen und erst danach importieren.');
-    if (type === 0x4e4f534a) {
+    if (type !== [0x4e4f534a, 0x004e4942][part]) throw invalid('Die GLB-Datei hat einen unerwarteten Aufbau.', 'Mit den Standardeinstellungen des Blender-Exports erneut exportieren.');
+    if (part === 0) {
       try { json = JSON.parse(body.toString('utf8')); } catch { throw invalid('Die GLB-Datei ist beschädigt.'); }
-    } else if (type === 0x004e4942) bin = body;
+    } else bin = body;
     at += 8 + length;
   }
-  if (!json) throw invalid('Die GLB-Datei ist beschädigt.');
-  return { json, bin };
+  if (!json || typeof json !== 'object') throw invalid('Die GLB-Datei ist beschädigt.');
+  return { json, bin: bin ?? Buffer.alloc(0) };
 }
 
 /**
@@ -65,18 +71,34 @@ export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo>
 
   // Hülle aus den tatsächlichen Eckpunkten, nicht aus gedrehten Hüllquadern.
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity], used = new Set<number>();
-  let triangles = 0;
+  let triangles = 0, vertices = 0;
+  const reached = new Set<number>(), whole = (v: unknown, least = 0) => Number.isSafeInteger(v) && (v as number) >= least;
   const flaws = { material: new Set<string>(), normal: new Set<string>(), uv: new Set<string>(), mode: new Set<string>() };
   const textured = (m: any) => m && (m.pbrMetallicRoughness?.baseColorTexture || m.pbrMetallicRoughness?.metallicRoughnessTexture || m.normalTexture);
   const visit = (index: number, parent: Mat, depth: number) => {
     const node = json.nodes?.[index];
-    if (!node || depth > 64) throw invalid('Die Objekthierarchie der GLB-Datei ist beschädigt.');
+    // Jeder Knoten darf nur einmal vorkommen; sonst wüchse der Aufwand mit der Tiefe exponentiell.
+    if (!node || depth > 64 || reached.has(index)) throw invalid('Die Objekthierarchie der GLB-Datei ist beschädigt.');
+    reached.add(index);
     const m = multiply(parent, localMatrix(node)), mesh = json.meshes?.[node.mesh], name = String(node.name ?? mesh?.name ?? `Objekt ${index}`);
     for (const p of mesh?.primitives ?? []) {
       const a = json.accessors?.[p.attributes?.POSITION], view = json.bufferViews?.[a?.bufferView];
-      if ((p.mode ?? 4) !== 4) { flaws.mode.add(name); continue; }
+      const mode = p.mode ?? 4;
+      if (mode === 5 || mode === 6) throw invalid(`"${name}" besteht aus Dreiecksstreifen.`, 'Als einzelne Dreiecke exportieren, wie es der Blender-Export von sich aus tut.');
+      if (mode !== 4) { flaws.mode.add(name); continue; }
       if (!a || !view || a.componentType !== 5126 || a.type !== 'VEC3' || a.sparse) throw invalid(`"${name}" hat keine lesbaren Eckpunkte.`, 'Mit den Standardeinstellungen des Blender-Exports erneut exportieren.');
       const start = (view.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = view.byteStride ?? 12;
+      if (!whole(a.count, 1) || !whole(start) || !whole(stride, 12) || stride > 252) throw invalid('Die GLB-Datei ist beschädigt.');
+      let corners = a.count;
+      if (p.indices !== undefined) {
+        const x = json.accessors[p.indices], v = json.bufferViews?.[x?.bufferView], from = (v?.byteOffset ?? 0) + (x?.byteOffset ?? 0), bytes = INDEX_BYTES[x?.componentType];
+        if (!v || !bytes || x.sparse || !whole(x.count, 1) || !whole(from) || from + x.count * bytes > bin.length) throw invalid(`"${name}" hat keine lesbaren Flächen.`);
+        corners = x.count;
+      }
+      // Grenzen vor dem Lesen prüfen, nicht erst danach.
+      triangles += corners / 3;
+      vertices += a.count;
+      if (triangles > MAX_TRIANGLES || vertices > MAX_TRIANGLES * 3) throw invalid(`Das Modell hat mehr als ${MAX_TRIANGLES} Dreiecke.`, 'Weniger Segmente bei Rundungen verwenden.');
       if (start + stride * (a.count - 1) + 12 > bin.length) throw invalid('Die GLB-Datei ist beschädigt.');
       for (let i = 0; i < a.count; i++) {
         const o = start + i * stride, x = bin.readFloatLE(o), y = bin.readFloatLE(o + 4), z = bin.readFloatLE(o + 8);
@@ -86,7 +108,6 @@ export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo>
           if (v > max[k]) max[k] = v;
         }
       }
-      triangles += (p.indices === undefined ? a.count : json.accessors[p.indices]?.count ?? 0) / 3;
       const material = json.materials?.[p.material];
       if (material) used.add(p.material); else flaws.material.add(name);
       if (p.attributes.NORMAL === undefined) flaws.normal.add(name);
@@ -102,7 +123,6 @@ export async function inspectGlb(file: Buffer, expected: Vec3): Promise<GlbInfo>
   if (flaws.normal.size) problems.push(`Ohne Normalen: ${names(flaws.normal)}. Mit export_normals=True exportieren.`);
   if (flaws.uv.size) problems.push(`Textur, aber keine UV-Koordinaten: ${names(flaws.uv)}.`);
   if (flaws.mode.size) warnings.push(`Linien und Punkte werden nicht dargestellt: ${names(flaws.mode)}.`);
-  if (triangles > MAX_TRIANGLES) problems.push(`${Math.round(triangles)} Dreiecke, erlaubt sind ${MAX_TRIANGLES}. Weniger Segmente bei Rundungen verwenden.`);
 
   // Breite, Tiefe, Höhe wie in Blender: x, y, z.
   const size = [max[0] - min[0], max[2] - min[2], max[1] - min[1]] as Vec3, cm = (v: number) => `${round(v * 100, 1)} cm`;
