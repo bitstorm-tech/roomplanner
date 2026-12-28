@@ -26,7 +26,7 @@ Danach <http://localhost:4400> öffnen. Geänderter Code wird im laufenden Betri
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
 | `PORT` | `4400` | Port des Servers |
-| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON) |
+| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON), gelöschte liegen darin unter `geloescht` |
 
 Der Server nimmt nur Verbindungen vom eigenen Rechner an.
 

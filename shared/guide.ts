@@ -21,6 +21,7 @@ Du modellierst reale Räume. Der Mensch sieht jede Änderung sofort in der geöf
 ## Gut zu wissen
 - apply_batch führt viele Befehle atomar aus: alles oder nichts. Vergib dabei bei create_room eine id, damit spätere Schritte darauf verweisen können.
 - Jede Antwort enthält changed, notes, warnings und eine Kurzfassung der Räume. Fehler nennen code, message und meist einen hint mit gültigen Werten.
+- Mehrere Projekte: list_projects, create_project, open_project, duplicate_project, rename_project, delete_project. Es ist immer genau eines geöffnet, für alle Fenster und Agenten gemeinsam; alle anderen Werkzeuge wirken darauf.
 - undo macht den letzten Befehl oder die letzte Batch-Liste vollständig rückgängig.
 - render_view braucht ein geöffnetes Browserfenster der App. get_floorplan funktioniert immer.
 - Fehlen dir Maße, frage den Menschen, statt zu raten: Wandlängen, Raumhöhe, Lage und Größe von Türen und Fenstern, Brüstungshöhe, Himmelsrichtung.

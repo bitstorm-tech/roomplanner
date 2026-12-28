@@ -4,6 +4,8 @@ import { emptyProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall, type ExecuteResult } from '../shared/commands.ts';
 
 const HISTORY = 200;
+/** Unterordner für gelöschte Projekte und Merkdatei für das zuletzt geöffnete. */
+const TRASH = 'geloescht', LAST = '.zuletzt';
 
 interface State {
   project: Project;
@@ -21,7 +23,7 @@ export class Store {
   /** previous: Vorgänger beim Austausch des Codes im laufenden Betrieb, dessen Stand weitergilt. */
   constructor(dir: string, previous?: Store) {
     this.dir = dir;
-    this.state = previous?.state ?? { project: emptyProject('leer', ''), undo: [], redo: [], writing: Promise.resolve() };
+    this.state = previous?.state ?? { project: emptyProject('', ''), undo: [], redo: [], writing: Promise.resolve() };
   }
 
   get project() {
@@ -31,7 +33,8 @@ export class Store {
   async init() {
     await fs.mkdir(this.dir, { recursive: true });
     const projects = await this.list();
-    if (projects.length) await this.open(projects[0].id);
+    const last = await fs.readFile(path.join(this.dir, LAST), 'utf8').catch(() => '');
+    if (projects.length) await this.open((projects.find((p) => p.id === last.trim()) ?? projects[0]).id);
     else await this.create('Meine Wohnung');
   }
 
@@ -89,26 +92,70 @@ export class Store {
     return out.sort((a, b) => b.modified.localeCompare(a.modified));
   }
 
-  async create(name: string) {
+  private async freeId(name: string): Promise<string> {
     const taken = new Set((await this.list()).map((p) => p.id));
     const base = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'projekt';
     let id = base;
     for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
-    this.state.undo = [];
-    this.state.redo = [];
-    await this.commit(emptyProject(id, name));
+    return id;
   }
 
-  async open(id: string) {
+  /** Neues Projekt speichern und öffnen. */
+  private async start(p: Project) {
+    this.state.undo = [];
+    this.state.redo = [];
+    await this.commit(p);
+    await this.remember();
+  }
+
+  private remember = () => fs.writeFile(path.join(this.dir, LAST), this.project.id);
+
+  private async read(id: string): Promise<Project> {
     let body: string;
     try {
       body = await fs.readFile(this.file(id), 'utf8');
     } catch {
       throw new CommandError('project_not_found', `Projekt "${id}" gibt es nicht.`, `Vorhanden: ${(await this.list()).map((p) => p.id).join(', ')}`);
     }
+    return JSON.parse(body);
+  }
+
+  async create(name: string) {
+    await this.start(emptyProject(await this.freeId(name), name));
+  }
+
+  /** Kopiert ein Projekt und öffnet die Kopie. */
+  async duplicate(id = this.project.id, name?: string) {
+    await this.state.writing.catch(() => {});
+    const source = await this.read(id), names = new Set((await this.list()).map((p) => p.name)), base = source.name.slice(0, 68);
+    let copy = name ?? `${base} (Kopie)`;
+    for (let i = 2; !name && names.has(copy); i++) copy = `${base} (Kopie ${i})`;
+    await this.start({ ...source, id: await this.freeId(copy), name: copy, revision: 0 });
+  }
+
+  /** Verschiebt ein Projekt in den Unterordner für Gelöschtes. War es geöffnet, öffnet sich das zuletzt geänderte andere. */
+  async delete(id: string): Promise<string> {
+    await this.state.writing.catch(() => {});
+    await this.read(id);
+    const target = path.join(TRASH, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    await fs.mkdir(path.join(this.dir, TRASH), { recursive: true });
+    await fs.rename(this.file(id), path.join(this.dir, target));
+    if (id === this.project.id) {
+      const rest = await this.list();
+      if (rest.length) await this.open(rest[0].id);
+      else await this.create('Meine Wohnung');
+    }
+    return target;
+  }
+
+  async open(id: string) {
+    // Das geöffnete Projekt nicht neu laden, sonst ginge sein Verlauf verloren.
+    if (id === this.project.id) return;
+    const next = await this.read(id);
     this.state.undo = [];
     this.state.redo = [];
-    this.state.project = JSON.parse(body);
-    for (const fn of this.listeners) fn(this.project);
+    this.state.project = next;
+    for (const fn of this.listeners) fn(next);
+    await this.remember();
   }
 }

@@ -6,6 +6,7 @@ import { ApiError, call, connect, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
 import { Inspector } from './Inspector.tsx';
 import { Plan, type Selection } from './Plan.tsx';
+import { ProjectMenu } from './ProjectMenu.tsx';
 
 type Mode = 'plan' | 'model' | 'room';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -36,6 +37,11 @@ export function App() {
     ready.current = e.init(canvas.current!).then(() => e);
     const apply = (s: Snapshot) => {
       const first = framed.current !== s.project.id || (latest.current?.project.rooms.length === 0 && s.project.rooms.length > 0);
+      if (latest.current && latest.current.project.id !== s.project.id) {
+        // Anderes Projekt: alte Auswahl verwerfen und in der Raumansicht beginnen.
+        setSelection({});
+        setMode((m) => (m === 'model' ? 'room' : m));
+      }
       latest.current = s;
       setSnap(s);
       void ready.current!.then(async (en) => {
@@ -82,7 +88,7 @@ export function App() {
   return (
     <div className="app">
       <aside className="left">
-        <div className="brand"><b>{project?.name ?? 'Raumplaner'}</b><span className={online ? 'dot' : 'dot off'} title={online ? 'Verbunden' : 'Keine Verbindung zum Server'} /></div>
+        <div className="brand">{project ? <ProjectMenu id={project.id} name={project.name} run={run} /> : <b>Raumplaner</b>}<span className={online ? 'dot' : 'dot off'} title={online ? 'Verbunden' : 'Keine Verbindung zum Server'} /></div>
         <nav aria-label="Räume">
           {project?.rooms.map((r) => (
             <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>

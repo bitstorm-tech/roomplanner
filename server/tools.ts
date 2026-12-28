@@ -135,6 +135,23 @@ export function createTools(store: Store, clients: Clients): Tool[] {
     { name: 'list_projects', title: 'Projekte auflisten', description: 'Listet alle gespeicherten Projekte.', input: z.strictObject({}), readOnly: true, run: async () => ({ data: { open: store.project.id, projects: await store.list() } }) },
     { name: 'create_project', title: 'Projekt anlegen', description: 'Legt ein leeres Projekt an und öffnet es. Das bisherige bleibt gespeichert.', input: z.strictObject({ name: z.string().min(1).max(80) }), readOnly: false, run: async (a) => { await store.create(a.name); return state(); } },
     { name: 'open_project', title: 'Projekt öffnen', description: 'Öffnet ein gespeichertes Projekt. Der Verlauf für undo beginnt danach neu.', input: z.strictObject({ id: z.string() }), readOnly: false, run: async (a) => { await store.open(a.id); return state(); } },
+    {
+      name: 'duplicate_project',
+      title: 'Projekt duplizieren',
+      description: 'Kopiert ein Projekt und öffnet die Kopie. Gut, um eine Variante auszuprobieren, ohne das Original zu verändern.',
+      input: z.strictObject({ id: z.string().optional().describe('Projekt-ID aus list_projects. Ohne Angabe das geöffnete Projekt.'), name: z.string().min(1).max(80).optional().describe('Name der Kopie. Ohne Angabe "<Name> (Kopie)".') }),
+      readOnly: false,
+      run: async (a) => { await store.duplicate(a.id, a.name); return state(); },
+    },
+    {
+      name: 'delete_project',
+      title: 'Projekt löschen',
+      description: 'Entfernt ein Projekt aus der Liste. Nur auf ausdrücklichen Wunsch des Menschen verwenden; undo macht es nicht rückgängig. Die Datei bleibt im Unterordner "geloescht" des Datenordners erhalten. War das Projekt geöffnet, öffnet sich ein anderes.',
+      input: z.strictObject({ id: z.string().describe('Projekt-ID aus list_projects.') }),
+      readOnly: false,
+      destructive: true,
+      run: async (a) => { const file = await store.delete(a.id); const r = state(); return { data: { ...r.data, movedTo: file } }; },
+    },
   ];
   return tools;
 }
