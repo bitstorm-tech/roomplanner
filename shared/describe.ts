@@ -1,4 +1,5 @@
 import type { Project } from './model.ts';
+import { describeFurniture, wallBehind } from './furniture.ts';
 import { bounds, ceilingPieces, freeSegments, neighborsOf, round, signedArea, sunPosition, wallFacing, wallFrame, wallHoles, wallTop } from './geometry.ts';
 
 const wallLabel = (facing: string) => `${facing}wand`;
@@ -45,6 +46,7 @@ export function describeProject(p: Project) {
           };
         }),
         openings: room.openings,
+        furniture: room.furniture.map((f) => describeFurniture(room, f)),
       };
     }),
   };
@@ -59,5 +61,9 @@ export function summarize(p: Project) {
     height: r.height,
     walls: r.walls.map((w, i) => `${w.id} ${wallLabel(wallFacing(r, i, p.site.north))} ${round(wallFrame(r, i).length)} m`),
     openings: r.openings.map((o) => `${o.id} in ${o.wall}: offset ${round(o.offset)}, ${o.width} × ${o.height}, Unterkante ${o.sill}`),
+    furniture: r.furniture.map((f) => {
+      const b = wallBehind(r, f), place = b ? `an ${r.walls[b.index].id}, offset ${round(b.offset)}` : `Mitte [${f.position.map((v) => round(v)).join(', ')}], Drehung ${f.rotation}°`;
+      return `${f.id} (${f.name}, ${f.size.map((v) => round(v)).join(' × ')} m): ${place}${f.elevation ? `, Unterkante ${f.elevation}` : ''}`;
+    }),
   }));
 }

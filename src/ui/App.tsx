@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { resolveView, type CameraPose } from '../../shared/camera.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { signedArea, sunPosition } from '../../shared/geometry.ts';
-import { ApiError, call, connect, type Snapshot } from '../api.ts';
+import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
 import { Inspector } from './Inspector.tsx';
 import { Plan, type Selection } from './Plan.tsx';
@@ -14,7 +14,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
-  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity);
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
@@ -34,7 +34,8 @@ export function App() {
     if (import.meta.env.DEV) Object.assign(window, { engine: e });
     e.onStatus = setStatus;
     e.onLock = (on) => { unlockedAt.current = on ? Infinity : performance.now(); setLocked(on); };
-    e.onPick = (h) => setSelection(h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
+    e.onPick = (h) => setSelection(h?.furniture ? { room: h.room, furniture: h.furniture } : h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
+    e.onMissing = (names) => setError({ text: `Das Modell fehlt oder lässt sich nicht laden: ${names.join(', ')}` });
     ready.current = e.init(canvas.current!).then(() => e);
     const apply = (s: Snapshot) => {
       const first = framed.current !== s.project.id || (latest.current?.project.rooms.length === 0 && s.project.rooms.length > 0);
@@ -52,6 +53,7 @@ export function App() {
     };
     const link = connect({
       project: apply,
+      assets: () => void call<{ assets: CatalogItem[] }>('list_assets').then((r) => setCatalog(r.assets), () => {}),
       online: setOnline,
       view: (pose: CameraPose) => { setMode(pose.inside ? 'room' : 'model'); void ready.current!.then((en) => en.setPose(pose)); },
       render: async (job) => { const en = await ready.current!; if (latest.current) await en.setProject(latest.current.project); return en.render(job); },
@@ -67,6 +69,7 @@ export function App() {
       // Das Esc, das die eingefangene Maus freigibt, soll die Auswahl nicht aufheben.
       if (e.key === 'Escape' && e.timeStamp - unlockedAt.current > 300) setSelection({});
       if ((e.key === 'Delete' || e.key === 'Backspace') && selection.opening) { e.preventDefault(); void run('delete_opening', { opening: selection.opening }).then(() => setSelection({})); }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selection.furniture) { e.preventDefault(); void run('delete_furniture', { furniture: selection.furniture }).then(() => setSelection({ room: selection.room })); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -95,7 +98,7 @@ export function App() {
           {project?.rooms.map((r) => (
             <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>
               <button onClick={() => { setSelection({ room: r.id }); if (mode === 'room') go('room', r.id); }}><span>{r.name}</span><i>{formatM(Math.abs(signedArea(r.points)))} m²</i></button>
-              {selection.room === r.id && r.openings.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}</ul>}
+              {selection.room === r.id && r.openings.length + r.furniture.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}{r.furniture.map((f) => <li key={f.id}><button className={selection.furniture === f.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, furniture: f.id })}><span>{f.name}</span><i>{formatM(f.size[0])} × {formatM(f.size[2])}</i></button></li>)}</ul>}
             </div>
           ))}
           <button className="add" onClick={() => setSelection({})}>Raum hinzufügen</button>
@@ -132,7 +135,7 @@ export function App() {
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
 
-      <aside className="right">{project && <Inspector project={project} selection={selection} run={run} onSelect={setSelection} />}</aside>
+      <aside className="right">{project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} />}</aside>
       {agentOpen && <AgentDialog onClose={() => setAgentOpen(false)} />}
     </div>
   );

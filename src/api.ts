@@ -1,8 +1,12 @@
 import type { Project } from '../shared/model.ts';
+import type { AssetMeta } from '../shared/assets.ts';
 import type { CameraPose } from '../shared/camera.ts';
 import type { Job } from './render/engine.ts';
 
 export interface Snapshot { project: Project; history: { canUndo: boolean; canRedo: boolean } }
+
+/** Katalogeintrag, wie ihn list_assets liefert. */
+export type CatalogItem = Pick<AssetMeta, 'id' | 'name' | 'description' | 'version'> & { size: { width: number; depth: number; height: number }; versions: number[] };
 
 export class ApiError extends Error {
   hint?: string;
@@ -19,6 +23,8 @@ export async function call<T = any>(tool: string, args: object = {}): Promise<T>
 
 export interface Handlers {
   project: (s: Snapshot) => void;
+  /** Der Möbelkatalog hat sich geändert. */
+  assets: () => void;
   view: (p: CameraPose) => void;
   render: (j: Job) => Promise<Blob>;
   online: (on: boolean) => void;
@@ -28,7 +34,8 @@ export function connect(h: Handlers) {
   let client = '', canRender = false;
   const es = new EventSource('/api/events');
   const announce = () => { if (client) void fetch(`/api/clients/${client}`, { method: 'POST', body: JSON.stringify({ canRender, visible: !document.hidden }) }); };
-  es.addEventListener('hello', (e) => { const d = JSON.parse(e.data); client = d.client; h.online(true); h.project(d); announce(); });
+  es.addEventListener('hello', (e) => { const d = JSON.parse(e.data); client = d.client; h.online(true); h.project(d); h.assets(); announce(); });
+  es.addEventListener('assets', () => h.assets());
   es.addEventListener('project', (e) => h.project(JSON.parse(e.data)));
   es.addEventListener('view', (e) => h.view(JSON.parse(e.data)));
   es.addEventListener('render', async (e) => {

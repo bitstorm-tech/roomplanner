@@ -31,7 +31,7 @@ export async function handleMcp(tools: Tool[], req: IncomingMessage, res: Server
       const { data, image } = await tool.run(parseArgs(tool.input, r.params.arguments, tool.name));
       return {
         content: [
-          { type: 'text' as const, text: tool.name === 'get_guide' ? GUIDE : JSON.stringify(data) },
+          { type: 'text' as const, text: typeof data.guide === 'string' ? data.guide : JSON.stringify(data) },
           ...(image ? [{ type: 'image' as const, data: image.toString('base64'), mimeType: 'image/png' }] : []),
         ],
       };

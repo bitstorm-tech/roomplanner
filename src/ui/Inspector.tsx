@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import type { Finish, Opening, Project, Room } from '../../shared/model.ts';
+import type { Finish, Furniture, Opening, Project, Room } from '../../shared/model.ts';
 import { MATERIAL_BY_ID, MATERIALS, type SurfaceKind } from '../../shared/materials.ts';
-import { getOpening, getWall } from '../../shared/commands.ts';
+import { getFurniture, getOpening, getWall } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
-import { round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
+import { wallBehind } from '../../shared/furniture.ts';
+import { interiorPoint, round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
+import type { CatalogItem } from '../api.ts';
 import { Color, Num, Section, Select, Text } from './fields.tsx';
 import type { Selection } from './Plan.tsx';
 
@@ -29,7 +31,29 @@ function AddOpening({ wall, run, onSelect }: { wall: string; run: Run; onSelect:
   return <div className="row"><button onClick={() => add('door')}>Tür</button><button onClick={() => add('window')}>Fenster</button><button onClick={() => add('passage')}>Durchgang</button></div>;
 }
 
-export function Inspector({ project, selection, run, onSelect }: { project: Project; selection: Selection; run: Run; onSelect: (s: Selection) => void }) {
+/** Katalogmöbel an einer Wand oder mitten im Raum aufstellen. */
+function AddFurniture({ room, wall, catalog, run, onSelect }: { room: Room; wall?: string; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
+  const [asset, setAsset] = useState(''), chosen = catalog.find((m) => m.id === asset) ?? catalog[0];
+  if (!chosen) return <Section title="Möbel"><p>Der Katalog ist noch leer. Ein verbundener Agent kann deine Möbel nach Maßen und Fotos in Blender modellieren; danach stehen sie hier zur Auswahl.</p></Section>;
+  const add = async () => {
+    const r = await run('place_asset', { asset: chosen.id, ...(wall ? { wall } : { room: room.id, at: interiorPoint(room.points).map((v) => round(v, 2)) }) });
+    if (r) onSelect({ room: room.id, furniture: r.changed[1] });
+  };
+  return (
+    <Section title="Möbel">
+      <Select label="Modell" value={chosen.id} options={catalog.map((m) => [m.id, m.name])} onChange={setAsset} />
+      <p>{formatM(chosen.size.width)} × {formatM(chosen.size.depth)} × {formatM(chosen.size.height)} m</p>
+      <button onClick={add}>{wall ? 'An diese Wand stellen' : 'In den Raum stellen'}</button>
+    </Section>
+  );
+}
+
+export function Inspector({ project, catalog, selection, run, onSelect }: { project: Project; catalog: CatalogItem[]; selection: Selection; run: Run; onSelect: (s: Selection) => void }) {
+  if (selection.furniture) {
+    let found: ReturnType<typeof getFurniture> | null = null;
+    try { found = getFurniture(project, selection.furniture); } catch { /* inzwischen entfernt */ }
+    if (found) return <FurniturePanel key={found.furniture.id} room={found.room} f={found.furniture} item={catalog.find((m) => m.id === found.furniture.asset)} run={run} onSelect={onSelect} />;
+  }
   if (selection.opening) {
     let found: ReturnType<typeof getOpening> | null = null;
     try { found = getOpening(project, selection.opening); } catch { /* inzwischen gelöscht */ }
@@ -38,10 +62,10 @@ export function Inspector({ project, selection, run, onSelect }: { project: Proj
   if (selection.wall) {
     let found: ReturnType<typeof getWall> | null = null;
     try { found = getWall(project, selection.wall); } catch { /* inzwischen gelöscht */ }
-    if (found) return <WallPanel key={found.wall.id} project={project} {...found} run={run} onSelect={onSelect} />;
+    if (found) return <WallPanel key={found.wall.id} project={project} catalog={catalog} {...found} run={run} onSelect={onSelect} />;
   }
   const room = project.rooms.find((r) => r.id === selection.room);
-  if (room) return <RoomPanel key={room.id} room={room} run={run} onSelect={onSelect} />;
+  if (room) return <RoomPanel key={room.id} room={room} catalog={catalog} run={run} onSelect={onSelect} />;
   return <NewRoom project={project} run={run} onSelect={onSelect} />;
 }
 
@@ -62,7 +86,7 @@ function NewRoom({ project, run, onSelect, wall }: { project: Project; run: Run;
   );
 }
 
-function RoomPanel({ room, run, onSelect }: { room: Room; run: Run; onSelect: (s: Selection) => void }) {
+function RoomPanel({ room, catalog, run, onSelect }: { room: Room; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
   const set = (args: object) => run('update_room', { room: room.id, ...args });
   return (
     <>
@@ -72,6 +96,7 @@ function RoomPanel({ room, run, onSelect }: { room: Room; run: Run; onSelect: (s
         <Num label="Raumhöhe" value={room.height} min={1} max={20} onCommit={(height) => set({ height })} />
         <Select label="Sockelleiste" value={room.skirting ? 'on' : 'off'} options={[['on', 'mit'], ['off', 'ohne']]} onChange={(v) => set({ skirting: v === 'on' ? { height: 0.06, color: '#f3f2ee' } : null })} />
       </Section>
+      <AddFurniture room={room} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Boden"><FinishFields kind="floor" value={room.floor} onChange={(floor) => set({ floor })} /></Section>
       <Section title="Wände"><FinishFields kind="wall" value={room.wallFinish} onChange={(wallFinish) => set({ wallFinish })} /></Section>
       <Section title="Decke"><FinishFields kind="ceiling" value={room.ceiling} onChange={(ceiling) => set({ ceiling })} /></Section>
@@ -84,7 +109,7 @@ function RoomPanel({ room, run, onSelect }: { room: Room; run: Run; onSelect: (s
   );
 }
 
-function WallPanel({ project, room, wall, index, run, onSelect }: { project: Project; run: Run; onSelect: (s: Selection) => void } & ReturnType<typeof getWall>) {
+function WallPanel({ project, catalog, room, wall, index, run, onSelect }: { project: Project; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void } & ReturnType<typeof getWall>) {
   const f = wallFrame(room, index), set = (args: object) => run('update_wall', { wall: wall.id, ...args }), slope = room.slopes.find((s) => s.wall === wall.id), others = room.slopes.filter((s) => s.wall !== wall.id);
   const setSlope = (s: { kneeHeight: number; angle: number } | null) => run('update_room', { room: room.id, slopes: s ? [...others, { wall: wall.id, ...s }] : others });
   return (
@@ -95,6 +120,7 @@ function WallPanel({ project, room, wall, index, run, onSelect }: { project: Pro
         <Num label="Wanddicke" value={wall.thickness} digits={3} step={0.005} min={0.03} max={1} onCommit={(thickness) => set({ thickness })} />
       </Section>
       <Section title="Einbauen"><AddOpening wall={wall.id} run={run} onSelect={onSelect} /></Section>
+      <AddFurniture room={room} wall={wall.id} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Oberfläche">
         <Select label="Diese Wand" value={wall.finish ? 'own' : 'room'} options={[['room', 'wie der Raum'], ['own', 'eigene']]} onChange={(v) => set({ finish: v === 'own' ? room.wallFinish : null })} />
         {wall.finish && <FinishFields kind="wall" value={wall.finish} onChange={(finish) => set({ finish })} />}
@@ -134,6 +160,36 @@ function OpeningPanel({ room, o, run, onSelect }: { room: Room; o: Opening; run:
         </Section>
       )}
       <button className="danger" onClick={() => run('delete_opening', { opening: o.id }).then(() => onSelect({ room: room.id, wall: o.wall }))}>{TITLE[o.type]} entfernen</button>
+    </>
+  );
+}
+
+function FurniturePanel({ room, f, item, run, onSelect }: { room: Room; f: Furniture; item?: CatalogItem; run: Run; onSelect: (s: Selection) => void }) {
+  const set = (args: object) => run('update_furniture', { furniture: f.id, ...args }), behind = wallBehind(room, f), L = behind ? wallFrame(room, behind.index).length : 0;
+  return (
+    <>
+      <header><h2>{f.name}</h2><p>{room.name} · <code>{f.id}</code></p></header>
+      {behind ? (
+        <Section title="Lage an der Wand">
+          <Num label="Von links" value={behind.offset} min={0} max={100} onCommit={(offset) => set({ offset })} />
+          <Num label="Von rechts" value={round(L - behind.offset - f.size[0])} min={0} max={100} onCommit={(offsetRight) => set({ offsetRight })} />
+          <Num label="Wandabstand" value={Math.max(0, behind.distance)} digits={3} step={0.005} min={0} max={20} onCommit={(distance) => set({ distance })} />
+        </Section>
+      ) : (
+        <Section title="Lage im Raum">
+          <Num label="Mitte x" value={f.position[0]} min={-500} max={500} onCommit={(x) => set({ at: [x, f.position[1]] })} />
+          <Num label="Mitte y" value={f.position[1]} min={-500} max={500} onCommit={(y) => set({ at: [f.position[0], y] })} />
+        </Section>
+      )}
+      <Section title="Aufstellung">
+        <Num label="Drehung" value={f.rotation} unit="°" digits={0} step={15} min={-360} max={360} onCommit={(rotation) => set({ rotation })} />
+        <Num label="Unterkante" value={f.elevation} min={0} max={20} onCommit={(elevation) => set({ elevation })} />
+      </Section>
+      <Section title="Modell">
+        <p>{formatM(f.size[0])} × {formatM(f.size[1])} × {formatM(f.size[2])} m, Version {f.version}</p>
+        {item && item.versions.length > 1 && <Select label="Version" value={String(f.version)} options={item.versions.map((v) => [String(v), v === item.version ? `${v} (neueste)` : String(v)])} onChange={(v) => set({ version: Number(v) })} />}
+      </Section>
+      <button className="danger" onClick={() => run('delete_furniture', { furniture: f.id }).then(() => onSelect({ room: room.id }))}>Möbel entfernen</button>
     </>
   );
 }

@@ -10,6 +10,7 @@ export default defineConfig({
     include: [
       'three/webgpu', 'three/tsl', 'three-gpu-pathtracer/webgpu', 'oidn-webgpu',
       'three/examples/jsm/controls/OrbitControls.js', 'three/examples/jsm/lighting/LightProbeGrid.js',
+      'three/examples/jsm/loaders/GLTFLoader.js',
       'three/examples/jsm/geometries/RoundedBoxGeometry.js', 'three/examples/jsm/utils/BufferGeometryUtils.js',
     ],
   },

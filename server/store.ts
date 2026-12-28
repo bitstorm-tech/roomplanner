@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { emptyProject, type Project } from '../shared/model.ts';
+import type { AssetLookup } from '../shared/assets.ts';
+import { emptyProject, upgradeProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall, type ExecuteResult } from '../shared/commands.ts';
 
 const HISTORY = 200;
@@ -19,10 +20,16 @@ export class Store {
   private listeners = new Set<(p: Project) => void>();
   private state: State;
   private dir: string;
+  readonly assets?: AssetLookup;
 
   /** previous: Vorgänger beim Austausch des Codes im laufenden Betrieb, dessen Stand weitergilt. */
-  constructor(dir: string, previous?: Store) {
+  constructor(dir: string, previous?: Store, assets?: AssetLookup) {
     this.dir = dir;
+    this.assets = assets;
+    if (previous) {
+      const s = previous.state;
+      Object.assign(s, { project: upgradeProject(s.project), undo: s.undo.map(upgradeProject), redo: s.redo.map(upgradeProject) });
+    }
     this.state = previous?.state ?? { project: emptyProject('', ''), undo: [], redo: [], writing: Promise.resolve() };
   }
 
@@ -64,7 +71,7 @@ export class Store {
   }
 
   async run(calls: CommandCall[]): Promise<ExecuteResult> {
-    const before = this.project, r = execute(before, calls);
+    const before = this.project, r = execute(before, calls, this.assets);
     this.state.undo.push(before);
     if (this.state.undo.length > HISTORY) this.state.undo.shift();
     this.state.redo = [];
@@ -92,6 +99,11 @@ export class Store {
     return out.sort((a, b) => b.modified.localeCompare(a.modified));
   }
 
+  /** Alle gespeicherten Projekte im Volltext, das geöffnete in seinem aktuellen Stand. */
+  async all(): Promise<Project[]> {
+    return Promise.all((await this.list()).map((p) => (p.id === this.project.id ? this.project : this.read(p.id))));
+  }
+
   private async freeId(name: string): Promise<string> {
     const taken = new Set((await this.list()).map((p) => p.id));
     const base = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'projekt';
@@ -117,7 +129,7 @@ export class Store {
     } catch {
       throw new CommandError('project_not_found', `Projekt "${id}" gibt es nicht.`, `Vorhanden: ${(await this.list()).map((p) => p.id).join(', ')}`);
     }
-    return JSON.parse(body);
+    return upgradeProject(JSON.parse(body));
   }
 
   async create(name: string) {

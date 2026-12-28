@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { Project, Room, Vec2 } from '../../shared/model.ts';
 import { ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
+import { buildFurniture } from './furniture.ts';
 import { Faces, Parts, type P3 } from './geometry.ts';
 import { aluminium, facade, glass, kelvinColor, lacquer, plinth, rubber, satinGlass, sectionCut, steel, surfaceMaterial } from './materials.ts';
 import { LUX_PER_UNIT } from './sky.ts';
@@ -18,6 +19,8 @@ export interface BuiltScene {
   tracedOnly: THREE.Object3D[];
   /** Lichter, die nur das Echtzeitbild braucht. */
   rasterOnly: THREE.Object3D[];
+  /** Namen von Möbeln, deren Modell sich nicht laden ließ. */
+  missing: string[];
   dispose(): void;
 }
 
@@ -26,8 +29,8 @@ const CASING = 0.045, LINING = 0.022;
 export async function buildScene(p: Project): Promise<BuiltScene> {
   const root = new THREE.Group();
   const out: BuiltScene = {
-    root, ceilings: [], ground: new THREE.Group(), tracedOnly: [], rasterOnly: [],
-    dispose() { root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); (o as THREE.Light).isLight && (o as any).dispose?.(); }); root.removeFromParent(); },
+    root, ceilings: [], ground: new THREE.Group(), tracedOnly: [], rasterOnly: [], missing: [],
+    dispose() { root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.sharedGeometry) m.geometry.dispose(); (o as THREE.Light).isLight && (o as any).dispose?.(); }); root.removeFromParent(); },
   };
   for (const room of p.rooms) root.add(await buildRoom(p, room, out));
   if (p.rooms.length) {
@@ -112,6 +115,17 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
   });
 
   if (room.lamp.on) buildLamp(group, room, out);
+  await Promise.all(room.furniture.map(async (f) => {
+    try {
+      const { group: piece, glass: panes } = await buildFurniture(f, { room: room.id, furniture: f.id });
+      group.add(piece);
+      out.tracedOnly.push(...panes);
+    } catch (e) {
+      // Ein fehlendes Modell darf den Rest der Wohnung nicht verschwinden lassen.
+      console.error(e);
+      out.missing.push(f.name);
+    }
+  }));
   return group;
 }
 

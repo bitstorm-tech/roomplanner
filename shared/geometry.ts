@@ -48,7 +48,7 @@ export function pointInPolygon(p: Vec2, poly: Vec2[]): boolean {
   return inside;
 }
 
-function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+export function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
   const o = (p: Vec2, q: Vec2, r: Vec2) => {
     const v = cross(sub(q, p), sub(r, p));
     return Math.abs(v) < 1e-7 ? 0 : Math.sign(v);

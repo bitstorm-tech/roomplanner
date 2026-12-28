@@ -1,5 +1,6 @@
 import type { Project, Room, Vec2, Vec3 } from './model.ts';
 import { add, bounds, ceilingHeightAt, dot, interiorPoint, len, mul, norm, pointInPolygon, round, sub, wallFrame, wallTop } from './geometry.ts';
+import { furnitureAt } from './furniture.ts';
 import { CommandError, getRoom, getWall } from './commands.ts';
 
 /** Kameraangabe eines Agenten oder der Oberfläche. */
@@ -43,6 +44,8 @@ function castRay(room: Room, p: Vec2, d: Vec2): number {
 const EYE = 1.45;
 /** Abstand der Kamera zur Decke, damit sie unter Dachschrägen nicht durch das Dach schaut. */
 const HEADROOM = 0.2;
+/** Abstand der Kamera zu Möbeln. */
+const CLEARANCE = 0.15;
 
 function cornerView(p: Project, room: Room, corner?: number): CameraPose {
   const n = room.points.length, center = interiorPoint(room.points);
@@ -57,11 +60,13 @@ function cornerView(p: Project, room: Room, corner?: number): CameraPose {
     let pos = add(room.points[i], mul(bis, 0.45));
     if (!pointInPolygon(pos, room.points)) continue;
     const dir = norm(sub(center, pos)), reach = len(sub(center, pos));
-    // Unter einer Schräge so weit in den Raum rücken, bis die Kamera Platz hat.
+    // Unter einer Schräge oder in einem Möbel so weit in den Raum rücken, bis die Kamera Platz hat.
     let step = 0;
-    while (step < reach && ceilingHeightAt(room, pos) < eye + HEADROOM) { pos = add(pos, mul(dir, 0.05)); step += 0.05; }
+    while (step < reach && (ceilingHeightAt(room, pos) < eye + HEADROOM || furnitureAt(room, pos, eye, CLEARANCE))) { pos = add(pos, mul(dir, 0.05)); step += 0.05; }
     // Bevorzugt weite Sicht und Fenster im Bild, aber nicht frontal ins Gegenlicht.
     let score = Math.min(castRay(room, pos, dir), 12);
+    // Ein hohes Möbel vor der Kamera verstellt den Blick.
+    for (let d = 0.1; d < score; d += 0.1) if (furnitureAt(room, add(pos, mul(dir, d)), eye)) score = d;
     for (const o of room.openings) {
       const f = wallFrame(room, room.walls.findIndex((w) => w.id === o.wall));
       const m = add(f.start, mul(f.dir, o.offset + o.width / 2)), v = sub(m, pos);
@@ -98,7 +103,7 @@ export function resolveView(p: Project, spec: ViewSpec): CameraPose {
       const depth = castRay(room, add(mid, mul(f.inward, 0.01)), f.inward);
       const h = Math.max(...wallTop(room, index).map((t) => t[1]));
       let back = Math.max(0.4, Math.min(depth - 0.15, 6));
-      while (back > 0.6 && ceilingHeightAt(room, add(mid, mul(f.inward, back))) < h * 0.5 + HEADROOM) back -= 0.05;
+      while (back > 0.6 && (ceilingHeightAt(room, add(mid, mul(f.inward, back))) < h * 0.5 + HEADROOM || furnitureAt(room, add(mid, mul(f.inward, back)), h * 0.5, CLEARANCE))) back -= 0.05;
       const fov = Math.min(85, (2 * Math.atan(Math.max(h / 2, f.length / 3.2) / back) * 180) / Math.PI + 8);
       return clean({ position: [...add(mid, mul(f.inward, back)), h * 0.5], target: [...mid, h * 0.5], fov, inside: true });
     }

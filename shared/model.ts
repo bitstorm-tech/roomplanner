@@ -58,6 +58,23 @@ export interface Lamp {
   kelvin: number;
 }
 
+/** Aufgestelltes Möbel. Das Modell selbst liegt im Katalog; hier stehen nur Verweis und Lage. */
+export interface Furniture {
+  id: string;
+  /** Katalog-ID und Version. Versionen sind unveränderlich, deshalb dürfen Name und Maße mitgespeichert werden. */
+  asset: string;
+  version: number;
+  name: string;
+  /** Breite, Tiefe, Höhe. */
+  size: Vec3;
+  /** Mitte der Stellfläche im Grundriss. */
+  position: Vec2;
+  /** Unterkante über dem Boden. */
+  elevation: number;
+  /** Grad gegen den Uhrzeigersinn. 0 = Vorderseite zeigt nach -y (Süden im Grundriss). */
+  rotation: number;
+}
+
 export interface Room {
   id: string;
   name: string;
@@ -67,6 +84,7 @@ export interface Room {
   height: number;
   slopes: Slope[];
   openings: Opening[];
+  furniture: Furniture[];
   floor: Finish;
   wallFinish: Finish;
   ceiling: Finish;
@@ -96,6 +114,11 @@ export interface Project {
   daylight: Daylight;
   /** Belichtungskorrektur in Blendenstufen, zusätzlich zur Automatik. */
   exposure: number;
+}
+
+/** Ergänzt Felder, die ältere gespeicherte Projekte noch nicht kennen. */
+export function upgradeProject(p: Project): Project {
+  return p.rooms.every((r) => r.furniture) ? p : { ...p, rooms: p.rooms.map((r) => ({ ...r, furniture: r.furniture ?? [] })) };
 }
 
 export function emptyProject(id: string, name: string): Project {

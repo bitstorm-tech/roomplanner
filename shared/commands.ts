@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import type { Finish, Opening, Project, Room, Vec2, Wall } from './model.ts';
+import type { AssetLookup } from './assets.ts';
+import type { Finish, Furniture, Opening, Project, Room, Vec2, Wall } from './model.ts';
+import { furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import {
   add, bounds, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
@@ -62,6 +64,18 @@ const openingShared = {
   frameColor: color.optional().describe('Farbe von Zarge oder Fensterrahmen.'),
 };
 
+const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
+const assetRef = z.string().describe('Katalog-ID aus list_assets, z. B. "schrank-eiche".');
+const furnitureShared = {
+  offset: z.number().min(-10).max(100).optional().describe('Mit wall: Abstand der linken Möbelkante vom linken Wandende, von innen gesehen. In Metern.'),
+  offsetRight: z.number().min(-10).max(100).optional().describe('Alternativ: Abstand der rechten Möbelkante vom rechten Wandende. In Metern.'),
+  align: z.enum(['left', 'center', 'right']).optional().describe('Alternativ zu offset: an der Wand ausrichten.'),
+  distance: meters(0, 20, 'Mit wall: Abstand der Rückseite von der Wand. Ohne Angabe direkt an der Wand bzw. vor der Sockelleiste.').optional(),
+  at: vec2.optional().describe('Statt wall frei im Raum: Mitte der Stellfläche [x, y].'),
+  rotation: z.number().min(-360).max(360).optional().describe('Nur frei im Raum: Grad gegen den Uhrzeigersinn. 0 = Vorderseite zeigt nach -y, 90 = nach +x.'),
+  elevation: meters(0, 20, 'Unterkante über dem Boden, z. B. für Hängeschränke oder Dinge auf einem Tisch.').optional(),
+};
+
 // ---------- Hilfen ----------
 function slug(name: string): string {
   const s = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -74,7 +88,7 @@ function unique(base: string, taken: (s: string) => boolean, sep = '-'): string 
 }
 
 const nextId = (room: Room, prefix: string) => {
-  const used = new Set([...room.walls.map((w) => w.id), ...room.openings.map((o) => o.id)]);
+  const used = new Set([...room.walls.map((w) => w.id), ...room.openings.map((o) => o.id), ...room.furniture.map((f) => f.id)]);
   for (let i = 1; ; i++) if (!used.has(`${room.id}.${prefix}${i}`)) return `${room.id}.${prefix}${i}`;
 };
 
@@ -100,6 +114,14 @@ export function getOpening(p: Project, ref: string): { room: Room; opening: Open
     if (opening) return { room, opening };
   }
   throw new CommandError('opening_not_found', `Öffnung "${ref}" gibt es nicht.`, `Vorhandene Öffnungen: ${listOr(p.rooms.flatMap((r) => r.openings.map((o) => o.id)), 'keine')}`);
+}
+
+export function getFurniture(p: Project, ref: string): { room: Room; furniture: Furniture } {
+  for (const room of p.rooms) {
+    const furniture = room.furniture.find((f) => f.id === ref);
+    if (furniture) return { room, furniture };
+  }
+  throw new CommandError('furniture_not_found', `Möbel "${ref}" ist nicht aufgestellt.`, `Aufgestellt: ${listOr(p.rooms.flatMap((r) => r.furniture.map((f) => f.id)), 'noch nichts – Modelle zeigt list_assets, aufstellen mit place_asset')}`);
 }
 
 function checkFinish(f: Finish, kind: SurfaceKind): Finish {
@@ -155,6 +177,25 @@ function placeOpening(room: Room, o: Opening, a: { offset?: number; offsetRight?
   o.offset = round(o.offset, 4);
 }
 
+type FurniturePosition = { offset?: number; offsetRight?: number; align?: 'left' | 'center' | 'right'; distance?: number; at?: Vec2; rotation?: number; elevation?: number };
+/** Setzt ein Möbel an eine Wand oder frei in den Raum. Nur angegebene Werte ändern sich. */
+function placeFurniture(room: Room, f: Furniture, a: FurniturePosition, wall?: string) {
+  if (a.elevation !== undefined) f.elevation = a.elevation;
+  const given = [a.offset, a.offsetRight, a.align].filter((x) => x !== undefined).length, along = given > 0 || a.distance !== undefined;
+  if (given > 1) throw new CommandError('ambiguous_position', 'Nur eines von offset, offsetRight oder align angeben.');
+  if ((wall || along) && (a.at || a.rotation !== undefined)) throw new CommandError('ambiguous_position', 'Entweder an eine Wand stellen (wall mit offset, offsetRight, align, distance) oder frei in den Raum (at, rotation).', 'An der Wand ergibt sich die Drehung von selbst: Die Rückseite zeigt zur Wand.');
+  if (wall || along) {
+    const now = wallBehind(room, f), index = wall ? room.walls.findIndex((w) => w.id === localWall(room, wall)) : now?.index;
+    if (index === undefined) throw new CommandError('wall_required', `"${f.id}" steht an keiner Wand.`, 'wall mit angeben oder mit at frei verschieben.');
+    const same = now && now.index === index ? now : null, L = wallFrame(room, index).length, w = f.size[0];
+    const offset = a.offset ?? (a.offsetRight !== undefined ? L - a.offsetRight - w : a.align === 'left' ? 0 : a.align === 'right' ? L - w : a.align === 'center' || !same ? (L - w) / 2 : same.offset);
+    const rest = room.skirting && f.elevation < room.skirting.height ? SKIRTING_DEPTH : 0;
+    Object.assign(f, placeAtWall(room, index, f.size, offset, a.distance ?? (same ? same.distance : rest)));
+  }
+  if (a.at) f.position = a.at.map((v) => round(v, 4)) as Vec2;
+  if (a.rotation !== undefined) f.rotation = turn(a.rotation);
+}
+
 // ---------- Prüfung des Gesamtzustands ----------
 export function validate(p: Project): string[] {
   const warnings: string[] = [];
@@ -189,6 +230,7 @@ export function validate(p: Project): string[] {
     });
     // Eine Tür im Nachbarraum erschließt diesen Raum mit.
     if (!room.walls.some((_, i) => wallHoles(p, room, i).some((h) => h.opening.type !== 'window'))) warnings.push(`Raum "${room.id}" hat noch keine Tür und keinen Durchgang.`);
+    warnings.push(...furnitureWarnings(p, room));
   }
   for (let i = 0; i < p.rooms.length; i++)
     for (let j = i + 1; j < p.rooms.length; j++)
@@ -202,6 +244,7 @@ interface Ctx {
   project: Project;
   notes: string[];
   changed: Set<string>;
+  assets: AssetLookup;
 }
 
 export interface Command<S extends z.ZodType = z.ZodType> {
@@ -320,6 +363,7 @@ export const COMMANDS: Command[] = [
         height: a.height,
         slopes: [],
         openings: [],
+        furniture: [],
         floor: checkFinish(a.floor ?? { material: 'oak-planks' }, 'floor'),
         wallFinish: checkFinish(a.wallFinish ?? { material: 'paint' }, 'wall'),
         ceiling: checkFinish(a.ceiling ?? { material: 'paint', color: '#f7f6f3' }, 'ceiling'),
@@ -360,14 +404,18 @@ export const COMMANDS: Command[] = [
       if (a.skirting !== undefined) room.skirting = a.skirting;
       if (a.rotate) {
         const b = bounds(room.points), c: Vec2 = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2], r = (a.rotate * Math.PI) / 180;
-        room.points = room.points.map((q) => {
+        const spin = (q: Vec2) => {
           const d = sub(q, c);
           return add(c, [d[0] * Math.cos(r) - d[1] * Math.sin(r), d[0] * Math.sin(r) + d[1] * Math.cos(r)]).map((v) => round(v, 4)) as Vec2;
-        });
+        };
+        room.points = room.points.map(spin);
+        for (const f of room.furniture) { f.position = spin(f.position); f.rotation = turn(f.rotation + a.rotate); }
       }
       if (a.moveTo || a.moveBy) {
         const b = bounds(room.points), d = a.moveTo ? sub(a.moveTo, [b.minX, b.minY]) : a.moveBy!;
-        room.points = room.points.map((q) => add(q, d).map((v) => round(v, 4)) as Vec2);
+        const shift = (q: Vec2) => add(q, d).map((v) => round(v, 4)) as Vec2;
+        room.points = room.points.map(shift);
+        for (const f of room.furniture) f.position = shift(f.position);
       }
       ctx.changed.add(room.id);
     },
@@ -376,7 +424,7 @@ export const COMMANDS: Command[] = [
   define({
     name: 'delete_room',
     title: 'Raum löschen',
-    description: 'Löscht einen Raum mit allen Wänden und Öffnungen. Mit undo rückgängig zu machen.',
+    description: 'Löscht einen Raum mit allen Wänden, Öffnungen und aufgestellten Möbeln. Mit undo rückgängig zu machen.',
     input: z.strictObject({ room: roomRef }),
     run(ctx, a) {
       const room = getRoom(ctx.project, a.room);
@@ -401,18 +449,18 @@ export const COMMANDS: Command[] = [
       const { room, wall, index } = getWall(ctx.project, a.wall), n = room.points.length;
       if (a.length !== undefined) {
         const f = wallFrame(room, index), d = mul(f.dir, a.length - f.length);
-        keepOpenings(room, () => {
+        keepFurniture(room, () => keepOpenings(room, () => {
           shiftVertex(room, index + 1, d);
           // Folgewand parallel mitnehmen, damit rechte Winkel erhalten bleiben.
           if (n > 3) shiftVertex(room, index + 2, d);
-        });
+        }));
       }
       if (a.move) {
         const f = wallFrame(room, index), d = mul(f.inward, -a.move);
-        keepOpenings(room, () => {
+        keepFurniture(room, () => keepOpenings(room, () => {
           shiftVertex(room, index, d);
           shiftVertex(room, index + 1, d);
-        });
+        }));
       }
       if (a.thickness !== undefined) wall.thickness = a.thickness;
       if (a.finish === null) delete wall.finish;
@@ -524,6 +572,65 @@ export const COMMANDS: Command[] = [
   }),
 
   define({
+    name: 'place_asset',
+    title: 'Möbel aufstellen',
+    description:
+      'Stellt ein Modell aus dem Möbelkatalog in einen Raum, entweder an eine Wand (wall mit offset, offsetRight oder align, ohne Angabe mittig; die Rückseite zeigt zur Wand) oder frei (room mit at und rotation). Katalog-IDs liefert list_assets. ' +
+      'Gibt es das Modell noch nicht, erklärt die Fehlermeldung, wie es entsteht. Zusammenstöße mit Wänden, Türen, Dachschrägen und anderen Möbeln stehen in warnings.',
+    input: z.strictObject({
+      asset: assetRef,
+      version: z.int().min(1).optional().describe('Ohne Angabe die neueste.'),
+      id: id.optional().describe('Eigener Kurzname, z. B. "kleiderschrank". Wird zu <raum>.<id>.'),
+      wall: wallRef.optional(),
+      room: roomRef.optional().describe('Raum-ID, nötig beim freien Aufstellen mit at.'),
+      ...furnitureShared,
+    }),
+    run(ctx, { asset, version, id: own, wall, room: ref, ...pos }) {
+      // Zuerst das Modell: Fehlt es, ist das der wichtigste Hinweis.
+      const meta = ctx.assets.get(asset, version);
+      if (!wall && !(ref && pos.at)) throw new CommandError('position_required', 'Es fehlt, wo das Möbel stehen soll.', 'wall angeben oder room zusammen mit at.');
+      const room = wall ? getWall(ctx.project, wall).room : getRoom(ctx.project, ref!);
+      if (ref && getRoom(ctx.project, ref) !== room) throw new CommandError('wall_not_found', `Wand "${wall}" gehört nicht zum Raum "${ref}".`);
+      const taken = (s: string) => [...room.walls, ...room.openings, ...room.furniture].some((x) => x.id === s);
+      if (own && taken(`${room.id}.${own}`)) throw new CommandError('id_taken', `Die ID "${room.id}.${own}" ist schon vergeben.`);
+      const f: Furniture = { id: own ? `${room.id}.${own}` : unique(`${room.id}.${meta.id}`, taken), asset: meta.id, version: meta.version, name: meta.name, size: meta.size, position: [0, 0], elevation: 0, rotation: 0 };
+      placeFurniture(room, f, pos, wall);
+      room.furniture.push(f);
+      ctx.changed.add(room.id).add(f.id);
+    },
+  }),
+
+  define({
+    name: 'update_furniture',
+    title: 'Möbel verschieben oder drehen',
+    description: 'Ändert die Lage eines aufgestellten Möbels oder wechselt auf eine andere Version seines Modells. Nur angegebene Felder ändern sich. Größe und Aussehen gehören zum Modell und lassen sich hier nicht ändern; dafür mit import_asset eine neue Version anlegen.',
+    input: z.strictObject({ furniture: furnitureRef, wall: wallRef.optional().describe('An eine Wand desselben Raums stellen.'), version: z.int().min(1).optional().describe('Andere Version des Modells aus dem Katalog.'), ...furnitureShared }),
+    run(ctx, { furniture: ref, wall, version, ...pos }) {
+      const { room, furniture: f } = getFurniture(ctx.project, ref);
+      if (version !== undefined) {
+        const meta = ctx.assets.get(f.asset, version), behind = wallBehind(room, f);
+        Object.assign(f, { version: meta.version, name: meta.name, size: meta.size });
+        // An der Wand bleiben, auch wenn die neue Version tiefer oder schmaler ist.
+        if (behind) Object.assign(f, placeAtWall(room, behind.index, f.size, behind.offset, behind.distance));
+      }
+      placeFurniture(room, f, pos, wall);
+      ctx.changed.add(room.id).add(f.id);
+    },
+  }),
+
+  define({
+    name: 'delete_furniture',
+    title: 'Möbel entfernen',
+    description: 'Entfernt ein aufgestelltes Möbel aus dem Raum. Das Modell bleibt im Katalog.',
+    input: z.strictObject({ furniture: furnitureRef }),
+    run(ctx, a) {
+      const { room, furniture } = getFurniture(ctx.project, a.furniture);
+      room.furniture = room.furniture.filter((f) => f !== furniture);
+      ctx.changed.add(room.id).add(furniture.id);
+    },
+  }),
+
+  define({
     name: 'set_daylight',
     title: 'Tageslicht einstellen',
     description: 'Stellt Datum, Uhrzeit, Bewölkung und Standort ein. Der Sonnenstand wird daraus berechnet und fällt entsprechend durch die Fenster.',
@@ -605,9 +712,12 @@ export function parseArgs<T extends z.ZodType>(schema: T, args: unknown, label: 
   throw new CommandError('invalid_arguments', lines.join('; '), cm ? 'Alle Längen sind in Metern anzugeben, nicht in Zentimetern.' : undefined);
 }
 
+/** Im Browser gibt es keinen Katalog; dort laufen nur Vorschauen ohne Modellwechsel. */
+const NO_ASSETS: AssetLookup = { get() { throw new CommandError('assets_unavailable', 'Der Möbelkatalog steht hier nicht zur Verfügung.'); } };
+
 /** Führt Befehle atomar aus: Scheitert einer, bleibt das Projekt unverändert. */
-export function execute(project: Project, calls: CommandCall[]): ExecuteResult {
-  const ctx: Ctx = { project: structuredClone(project), notes: [], changed: new Set() };
+export function execute(project: Project, calls: CommandCall[], assets: AssetLookup = NO_ASSETS): ExecuteResult {
+  const ctx: Ctx = { project: structuredClone(project), notes: [], changed: new Set(), assets };
   let firstInvalid: CommandError | null = null;
   calls.forEach((call, i) => {
     const at = calls.length > 1 ? `Schritt ${i + 1} (${call.command}): ` : '';

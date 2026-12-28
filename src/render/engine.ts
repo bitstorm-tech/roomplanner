@@ -9,6 +9,7 @@ import type { Project } from '../../shared/model.ts';
 import { bounds, outerCorners, sunPosition } from '../../shared/geometry.ts';
 import { applyPose, ViewControls } from './controls.ts';
 import { buildScene, type BuiltScene } from './build.ts';
+import { furnitureMetals } from './furniture.ts';
 import { aluminium, steel } from './materials.ts';
 import type { SkyResult } from './sky.ts';
 
@@ -60,7 +61,9 @@ export interface Job { id: string; pose: CameraPose; width: number; height: numb
 
 export class Engine {
   onStatus: (s: RenderStatus) => void = () => {};
-  onPick: (hit: { room?: string; wall?: string; opening?: string } | null) => void = () => {};
+  onPick: (hit: { room?: string; wall?: string; opening?: string; furniture?: string } | null) => void = () => {};
+  /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
+  onMissing: (names: string[]) => void = () => {};
   photo = true;
 
   private renderer!: THREE.WebGPURenderer;
@@ -271,6 +274,7 @@ export class Engine {
         this.built?.dispose();
         this.built = next;
         this.scene.add(next.root);
+        if (next.missing.length) this.onMissing(next.missing);
       }
       const light = await this.updateSky(p);
       if (geometry || light) this.invalidate();
@@ -376,7 +380,7 @@ export class Engine {
   /** Umgebung für Metall in der Echtzeitansicht; das Himmelslicht aus den Probes ist rein diffus. */
   private captureReflections() {
     this.pmrem ??= new THREE.PMREMGenerator(this.renderer);
-    const metals = [steel(), aluminium()], inside = this.controls.inside;
+    const metals = [steel(), aluminium(), ...furnitureMetals()], inside = this.controls.inside;
     for (const m of metals) m.envMap = null;
     const position = inside ? this.camera.position.clone() : new THREE.Vector3();
     const old = this.reflections;
@@ -562,8 +566,8 @@ export class Engine {
       const b = el.getBoundingClientRect(), ray = new THREE.Raycaster();
       // Bei eingefangener Maus zählt das Fadenkreuz in der Bildmitte.
       ray.setFromCamera(this.controls.locked ? new THREE.Vector2() : new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
-      const hit = ray.intersectObject(this.built.root, true).find((h) => h.object.userData.room && (h.object.visible || h.object.userData.opening));
-      this.onPick(hit ? (hit.object.userData as { room: string; wall?: string; opening?: string }) : null);
+      const hit = ray.intersectObject(this.built.root, true).find((h) => h.object.userData.room && (h.object.visible || h.object.userData.opening || h.object.userData.furniture));
+      this.onPick(hit ? (hit.object.userData as { room: string; wall?: string; opening?: string; furniture?: string }) : null);
       if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
     });
   }

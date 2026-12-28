@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
@@ -8,6 +9,7 @@ import { streamSSE } from 'hono/streaming';
 import { CommandError, parseArgs } from '../shared/commands.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
 import { GUIDE } from '../shared/guide.ts';
+import { Assets } from './assets.ts';
 import { Clients } from './clients.ts';
 import { handleMcp, jsonSchema } from './mcp.ts';
 import { Store } from './store.ts';
@@ -25,12 +27,16 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
  */
 const kept = ((globalThis as { raumplaner?: object }).raumplaner ??= {}) as { store?: Store; clients?: Clients; server?: http.Server; vite?: ViteDevServer; handle?: Handler };
 
-const store = new Store(process.env.DATA_DIR ?? path.join(root, 'data'), kept.store);
+const dataDir = process.env.DATA_DIR ?? path.join(root, 'data');
+const assets = new Assets(dataDir);
+await assets.init();
+const store = new Store(dataDir, kept.store, assets);
 if (!kept.store) await store.init();
 const clients = new Clients(url, kept.clients);
-const tools = createTools(store, clients);
+const tools = createTools(store, clients, assets);
 const snapshot = () => ({ project: store.project, history: store.history });
 store.onChange(() => clients.broadcast('project', snapshot()));
+assets.onChange = () => clients.broadcast('assets', {});
 
 const app = new Hono();
 app.onError((e, c) => {
@@ -42,6 +48,12 @@ app.onError((e, c) => {
 app.get('/llms.txt', (c) => c.text(`${GUIDE}\n## Schnittstellen\n- MCP (Streamable HTTP): ${url}/mcp\n- REST: POST ${url}/api/tools/<name> mit JSON-Argumenten\n- Schema: ${url}/api/openapi.json\n`));
 app.get('/api/state', (c) => c.json(snapshot()));
 app.get('/api/floorplan.svg', (c) => c.body(floorplanSvg(store.project), 200, { 'Content-Type': 'image/svg+xml' }));
+// Versionen ändern sich nie, der Browser darf sie dauerhaft behalten.
+app.get('/api/assets/:id/:file', async (c) => {
+  const version = /^(\d+)\.glb$/.exec(c.req.param('file'))?.[1], file = version ? assets.modelFile(c.req.param('id'), Number(version)) : null;
+  if (!file) return c.json({ error: { code: 'asset_not_found', message: 'Dieses Modell gibt es nicht.' } }, 404);
+  return c.body(new Uint8Array(await fs.readFile(file)), 200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, max-age=31536000, immutable' });
+});
 app.get('/api/tools', (c) => c.json(tools.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: jsonSchema(t) }))));
 app.get('/api/openapi.json', (c) =>
   c.json({

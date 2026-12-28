@@ -1,16 +1,28 @@
 import type { Opening, Project, Room, Vec2 } from './model.ts';
+import { axes, footprint, wallBehind } from './furniture.ts';
 import { add, bounds, freeSegments, interiorPoint, mul, outerCorners, round, signedArea, wallFrame, wallHoles } from './geometry.ts';
 
 export interface PlanWall { id: string; room: string; pieces: Vec2[][]; label: { at: Vec2; angle: number; length: number } }
 export interface PlanOpening { id: string; room: string; type: Opening['type']; outline: Vec2[]; lines: [Vec2, Vec2][]; arcs: { from: Vec2; to: Vec2; r: number; sweep: 0 | 1 }[]; center: Vec2; inward: Vec2; labelInside: boolean }
 export interface PlanRoom { id: string; name: string; polygon: Vec2[]; area: number; label: Vec2 }
 
+export interface PlanFurniture { id: string; room: string; name: string; outline: Vec2[]; front: [Vec2, Vec2]; raised: boolean; label: { at: Vec2; angle: number; width: number; depth: number } }
+
+/** Dreht Beschriftungen so, dass sie nie auf dem Kopf stehen. */
+const upright = (dir: Vec2) => {
+  let angle = (Math.atan2(-dir[1], dir[0]) * 180) / Math.PI;
+  if (angle > 90.01) angle -= 180;
+  if (angle <= -89.99) angle += 180;
+  return angle;
+};
+
 /** Zeichenelemente des Grundrisses, gemeinsam genutzt von Oberfläche und Server. */
 export function planGeometry(p: Project) {
-  const walls: PlanWall[] = [], openings: PlanOpening[] = [], rooms: PlanRoom[] = [];
+  const walls: PlanWall[] = [], openings: PlanOpening[] = [], rooms: PlanRoom[] = [], furniture: PlanFurniture[] = [];
   for (const room of p.rooms) {
     rooms.push({ id: room.id, name: room.name, polygon: room.points, area: Math.abs(signedArea(room.points)), label: interiorPoint(room.points) });
     const outer = outerCorners(p, room);
+    const standing = room.furniture.flatMap((f) => { const b = wallBehind(room, f); return b ? [{ ...b, width: f.size[0] }] : []; });
     room.walls.forEach((w, i) => {
       const f = wallFrame(room, i), o = outer[i], holes = wallHoles(p, room, i);
       const inner = (s: number) => add(f.start, mul(f.dir, s)), out = (s: number) => add(inner(s), mul(f.inward, -o.thickness));
@@ -21,17 +33,20 @@ export function planGeometry(p: Project) {
       };
       for (const h of holes) { push(s, h.from); s = Math.max(s, h.to); }
       push(s, f.length);
-      // Beschriftung neben Türen statt über deren Schwenkbereich, sofern dort genug Platz ist.
-      const free = freeSegments(f.length, holes.filter((h) => h.opening.type === 'door')).filter(([a, b]) => b - a > 0.75);
+      // Beschriftung neben Türen und Möbeln statt darüber, sofern dort genug Platz ist.
+      const free = freeSegments(f.length, [...holes.filter((h) => h.opening.type === 'door'), ...standing.filter((b) => b.index === i).map((b) => ({ from: b.offset, to: b.offset + b.width }))]).filter(([a, b]) => b - a > 0.75);
       const mid = f.length / 2, best = free.map(([a, b]) => Math.min(b - 0.375, Math.max(a + 0.375, mid))).sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0] ?? mid;
-      let angle = (Math.atan2(-f.dir[1], f.dir[0]) * 180) / Math.PI;
-      if (angle > 90.01) angle -= 180;
-      if (angle <= -89.99) angle += 180;
-      walls.push({ id: w.id, room: room.id, pieces, label: { at: add(inner(best), mul(f.inward, 0.17)), angle, length: f.length } });
+      walls.push({ id: w.id, room: room.id, pieces, label: { at: add(inner(best), mul(f.inward, 0.17)), angle: upright(f.dir), length: f.length } });
       for (const h of holes) if (h.own) openings.push(planOpening(room, i, h.opening, h.depth));
     });
+    for (const f of room.furniture) {
+      const outline = footprint(f), { right, front } = axes(f.rotation), inset = Math.min(0.05, f.size[1] / 4);
+      // Strich an der Vorderseite zeigt, wohin sich das Möbel öffnet.
+      const line = [outline[3], outline[2]].map((q) => add(q, mul(front, -inset))) as [Vec2, Vec2];
+      furniture.push({ id: f.id, room: room.id, name: f.name, outline, front: line, raised: f.elevation > 1, label: { at: f.position, angle: upright(right), width: f.size[0], depth: f.size[1] } });
+    }
   }
-  return { rooms, walls, openings };
+  return { rooms, walls, openings, furniture };
 }
 
 function planOpening(room: Room, i: number, o: Opening, depth: number): PlanOpening {
@@ -74,6 +89,13 @@ export function floorplanSvg(p: Project, width = 1200): string {
     for (const l of o.lines) parts.push(`<path d="${path(l, false)}" stroke="#33373b" stroke-width="${round(0.012 * k)}" ${o.type === 'passage' ? 'stroke-dasharray="0.08 0.06"' : ''} fill="none"/>`);
     for (const a of o.arcs) parts.push(`<path d="${arcPath(a)}" stroke="#33373b" stroke-width="${round(0.007 * k)}" fill="none"/>`);
     parts.push(text(add(o.center, mul(o.inward, (o.labelInside ? 0.34 : -0.32) * k)), o.id.split('.')[1], 0.11, 'fill="#1c6ea4"'));
+  }
+  for (const f of g.furniture) {
+    const at = flip(f.label.at), label = f.id.split('.')[1];
+    parts.push(`<path d="${path(f.outline)}" fill="#efe9dd" stroke="#6b5f4b" stroke-width="${round(0.012 * k)}" ${f.raised ? 'stroke-dasharray="0.08 0.06"' : ''}/>`, `<path d="${path(f.front, false)}" stroke="#6b5f4b" stroke-width="${round(0.007 * k)}" fill="none"/>`);
+    // Lange Namen verkleinern, damit sie ins Möbel passen.
+    const size = Math.min(0.11, (f.label.width / k / Math.max(1, label.length)) * 1.6, (f.label.depth / k) * 0.6);
+    parts.push(text(f.label.at, label, size, `fill="#574c39" transform="rotate(${round(f.label.angle, 1)} ${at.join(' ')})"`));
   }
   for (const wl of g.walls) {
     const at = flip(wl.label.at);
