@@ -22,6 +22,8 @@ export interface ViewSpec {
 export interface CameraPose {
   position: Vec3;
   target: Vec3;
+  /** Oben im Bild, wenn die Kamera geneigt gehalten wird. Sonst senkrecht nach oben. */
+  up?: Vec3;
   /** Senkrechter Bildwinkel in Grad. */
   fov: number;
   inside: boolean;

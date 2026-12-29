@@ -25,7 +25,7 @@ function FinishFields({ kind, value, onChange }: { kind: SurfaceKind; value: Fin
         <>
           <Num label="Fliesenbreite" value={round(t.width * 100, 2)} unit="cm" digits={1} step={0.5} min={1} max={300} onCommit={(v) => set({ width: round(v / 100, 5) })} />
           <Num label={kind === 'floor' ? 'Fliesenlänge' : 'Fliesenhöhe'} value={round(t.height * 100, 2)} unit="cm" digits={1} step={0.5} min={1} max={300} onCommit={(v) => set({ height: round(v / 100, 5) })} />
-          <Select label="Verband" value={t.bond} options={[['grid', 'Kreuzfuge'], ['half', 'Halbverband'], ['third', 'Drittelverband']]} onChange={(bond) => set({ bond })} />
+          {def?.look !== 'broken' && <Select label="Verband" value={t.bond} options={[['grid', 'Kreuzfuge'], ['half', 'Halbverband'], ['third', 'Drittelverband']]} onChange={(bond) => set({ bond })} />}
           <Num label="Fugenbreite" value={round(t.joint * 1000, 2)} unit="mm" digits={1} step={0.5} min={0} max={30} onCommit={(v) => set({ joint: round(v / 1000, 5) })} />
           <Color label="Fugenfarbe" value={t.jointColor} onCommit={(jointColor) => set({ jointColor })} />
           <Select label="Glanz" value={t.gloss} options={[['matt', 'matt'], ['satin', 'seidenmatt'], ['gloss', 'glänzend']]} onChange={(gloss) => set({ gloss })} />
@@ -48,7 +48,10 @@ function WallFinishFields({ value, onChange }: { value: WallFinish; onChange: (f
         <>
           <h4>Unten</h4>
           <Num label="Bis Höhe" value={lower.height} min={0.05} max={20} onCommit={(height) => onChange({ ...upper, lower: { ...lower, height } })} />
-          <FinishFields kind="wall" value={lower} onChange={(f) => onChange({ ...upper, lower: { ...f, height: lower.height } })} />
+          <FinishFields kind="wall" value={lower} onChange={(f) => onChange({ ...upper, lower: { ...f, height: lower.height, ...(lower.trim ? { trim: lower.trim } : {}) } })} />
+          <Select label="Abschlussleiste" value={lower.trim ? 'on' : 'off'} options={[['off', 'ohne'], ['on', 'mit']]} onChange={(v) => { const { trim: _, ...rest } = lower; onChange({ ...upper, lower: v === 'on' ? { ...rest, trim: { height: 0.025, color: '#f1ead9' } } : rest }); }} />
+          {lower.trim && <Num label="Leistenhöhe" value={round(lower.trim.height * 100, 2)} unit="cm" digits={1} step={0.5} min={0.5} max={20} onCommit={(v) => onChange({ ...upper, lower: { ...lower, trim: { ...lower.trim!, height: round(v / 100, 5) } } })} />}
+          {lower.trim && <Color label="Leistenfarbe" value={lower.trim.color} onCommit={(c) => onChange({ ...upper, lower: { ...lower, trim: { ...lower.trim!, color: c } } })} />}
         </>
       )}
     </>

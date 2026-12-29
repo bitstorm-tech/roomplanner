@@ -38,7 +38,7 @@ const finish = z.strictObject({
       height: meters(0.01, 3, 'Höhe einer Fliese ohne Fuge, auf dem Boden ihre Länge in y-Richtung.'),
       joint: meters(0, 0.03, 'Fugenbreite, z. B. 0.002.'),
       jointColor: color.describe('Fugenfarbe als Hexwert.'),
-      bond: z.enum(['grid', 'half', 'third']).describe('grid = Kreuzfuge, half = Halbverband, third = Drittelverband.'),
+      bond: z.enum(['grid', 'half', 'third']).describe('grid = Kreuzfuge, half = Halbverband, third = Drittelverband. Ohne Wirkung bei Bruchmosaik.'),
       gloss: z.enum(['matt', 'satin', 'gloss']).describe('matt, seidenmatt oder glänzend.'),
     })
     .partial()
@@ -47,7 +47,10 @@ const finish = z.strictObject({
 });
 const wallFinish = finish.extend({
   lower: finish
-    .extend({ height: meters(0.05, 20, 'Höhe über dem Boden, bis zu der dieser Teil reicht.') })
+    .extend({
+      height: meters(0.05, 20, 'Höhe über dem Boden, bis zu der dieser Teil reicht.'),
+      trim: z.strictObject({ height: meters(0.005, 0.2, 'Höhe der Leiste.'), color }).optional().describe('Abschlussleiste, die auf dem unteren Teil sitzt, z. B. {"height":0.025,"color":"#f1ead9"}.'),
+    })
     .optional()
     .describe('Teilt die Wand: eigene Oberfläche vom Boden bis height, z. B. Fliesen bis 1.2. Darüber gilt die übrige Angabe. Ohne lower ist die Wand ungeteilt.'),
 });
@@ -422,7 +425,7 @@ function placePhotos(ctx: Ctx, room: Room, s: Scan, points: Vec2[], walls: strin
   const place = placeCamera(s.corners, points);
   const name = (x: string) => (x.startsWith('wall') ? walls[Number(x.slice(4)) - 1] : x.startsWith('opening') ? openings[Number(x.slice(7)) - 1] : x);
   room.photos = s.photos.map(({ file, surfaces, camera }) => ({ file, surfaces: surfaces.map(name).filter((x) => x !== undefined), ...(camera ? { camera: place(camera) } : {}) }));
-  ctx.notes.push(`${room.photos.length === 1 ? 'Ein Foto zeigt' : `${room.photos.length} Fotos zeigen`}, wie die Oberflächen aussehen.`);
+  ctx.notes.push(`${room.photos.length === 1 ? 'Ein Foto zeigt' : `${room.photos.length} Fotos zeigen`}, wie die Oberflächen aussehen. Bis sie übernommen sind, steht der Raum neutral da: Ablauf in get_guide unter "Oberflächen aus Fotos übernehmen".`);
 }
 
 function scanNotes(s: Scan, walls: string[]): string[] {

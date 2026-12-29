@@ -49,6 +49,12 @@ describe('Geteilte Wände', () => {
   });
 });
 
+it('Abschlussleiste gehört nur zum unteren Teil', () => {
+  const trim = { height: 0.025, color: '#f1ead9' };
+  expect(run([c('update_room', { room: 'bad', wallFinish: { material: 'paint', lower: { ...lower, trim } } })], base).rooms[0].wallFinish.lower?.trim).toEqual(trim);
+  expect(code(() => run([c('update_room', { room: 'bad', wallFinish: { material: 'paint', trim } })], base))).toBe('invalid_arguments');
+});
+
 describe('Fliesen', () => {
   const plain = tilesOf({ material: 'tile-plain' })!;
   it('ergänzen eigene Werte um die Vorgaben des Materials', () => {
@@ -71,6 +77,17 @@ describe('Fliesen', () => {
     const s = tileSpan({ ...plain, width: 0.6, height: 1.2 }, 'marble');
     expect(s.cols * s.rows).toBeGreaterThanOrEqual(8);
     expect(Math.max(...s.size)).toBeLessThanOrEqual(2048);
+  });
+
+  it('ergeben als Bruchmosaik ein nahtloses Muster aus Stücken und Fugen', () => {
+    const m = tileMaps({ tiles: { ...tilesOf({ material: 'tile-broken' })!, jointColor: '#ffffff' }, look: 'broken', color: '#402010' }), [W, H] = m.size;
+    const joint = (x: number, y: number) => m.color[(y * W + x) * 4 + 2] > 150;
+    let share = 0, seam = 0, inner = 0;
+    for (let y = 0; y < H; y++) { for (let x = 0; x < W; x += 7) share += Number(joint(x, y)); seam += Number(joint(W - 1, y) !== joint(0, y)); inner += Number(joint(700, y) !== joint(701, y)); }
+    expect(share / (H * Math.ceil(W / 7))).toBeGreaterThan(0.08);
+    expect(share / (H * Math.ceil(W / 7))).toBeLessThan(0.4);
+    // Über den Rand hinweg ändert sich nicht mehr als zwischen zwei Spalten mitten im Bild.
+    expect(seam).toBeLessThan(inner * 2 + 20);
   });
 
   it('zeigen Farbe, Fuge und Versatz an der richtigen Stelle', () => {

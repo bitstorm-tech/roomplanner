@@ -3,7 +3,7 @@ import type { Tiles } from './model.ts';
 /** Materialkatalog. Jede Oberfläche der App (Boden, Wand, Decke) verweist über `id` hierauf. */
 export type SurfaceKind = 'floor' | 'wall' | 'ceiling';
 
-export type TileLook = 'plain' | 'mosaic' | 'stone' | 'marble' | 'cotto';
+export type TileLook = 'plain' | 'mosaic' | 'stone' | 'marble' | 'cotto' | 'broken';
 
 export interface MaterialDef {
   id: string;
@@ -46,6 +46,7 @@ export const MATERIALS: MaterialDef[] = [
   tile('tile-plain', 'Fliesen, einfarbig', 'Glatte Keramikfliesen in jeder Größe und Farbe.', 'plain', '#f1f0ec', { width: 0.2, height: 0.2, joint: 0.002, jointColor: '#c9c7c1', bond: 'grid', gloss: 'gloss' }),
   tile('tile-metro', 'Metrofliesen', 'Glänzende Fliesen im Halbverband, üblich 20 × 10 cm.', 'plain', '#f4f4f1', { width: 0.2, height: 0.1, joint: 0.002, jointColor: '#c4c2bc', bond: 'half', gloss: 'gloss' }),
   tile('tile-mosaic', 'Mosaik', 'Kleine quadratische Fliesen mit lebhaft wechselndem Farbton.', 'mosaic', '#7fa3a3', { width: 0.025, height: 0.025, joint: 0.002, jointColor: '#d5d3cd', bond: 'grid', gloss: 'gloss' }),
+  tile('tile-broken', 'Bruchmosaik, Naturstein', 'Unregelmäßig gebrochene Steinstücke in Rot-, Ocker- und Brauntönen mit breiter heller Fuge. width und height sind die mittlere Größe eines Stücks.', 'broken', '#a9714f', { width: 0.04, height: 0.04, joint: 0.005, jointColor: '#ddd0bb', bond: 'grid', gloss: 'matt' }),
   tile('tile-stone', 'Feinsteinzeug', 'Steinfarbene Fliesen mit feinen Wolken, üblich 60 × 60 cm.', 'stone', '#b8b3aa', { width: 0.6, height: 0.6, joint: 0.003, jointColor: '#8f8b84', bond: 'grid', gloss: 'matt' }),
   tile('tile-marble', 'Fliesen in Marmoroptik', 'Helle Fliesen mit grauen Adern, je Fliese verschieden.', 'marble', '#eceae6', { width: 0.6, height: 0.6, joint: 0.002, jointColor: '#cfccc6', bond: 'grid', gloss: 'gloss' }),
   tile('tile-cotto', 'Terrakotta', 'Unglasierte Tonfliesen mit breiter Fuge und wechselndem Brand.', 'cotto', '#b5714d', { width: 0.3, height: 0.3, joint: 0.008, jointColor: '#a89c8c', bond: 'grid', gloss: 'matt' }),

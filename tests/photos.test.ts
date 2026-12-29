@@ -5,13 +5,15 @@ import path from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Assets } from '../server/assets.ts';
 import { Clients } from '../server/clients.ts';
-import { Photos } from '../server/photos.ts';
+import { flatten, Photos } from '../server/photos.ts';
 import { Store } from '../server/store.ts';
 import { createTools } from '../server/tools.ts';
 import { execute, parseArgs, type CommandError } from '../shared/commands.ts';
 import { wallFrame } from '../shared/geometry.ts';
-import type { PhotoCamera, Room, Vec3 } from '../shared/model.ts';
+import { emptyProject, type PhotoCamera, type Room, type Vec3 } from '../shared/model.ts';
+import { flatSurface, photoPose, toPhoto } from '../shared/photo.ts';
 import { PHOTO_LIMIT } from '../shared/scan.ts';
+import sharp from 'sharp';
 
 // Die Datei stammt aus der iPhone-App: "swift test" in ios/Kern schreibt sie.
 const FILE = path.join(import.meta.dir, 'beispiel.raumscan'), bytes = new Uint8Array(await fs.readFile(FILE));
@@ -59,7 +61,7 @@ describe('Raumscan mit Fotos', () => {
     // Erst jetzt gehören die Bilder zu einem Projekt.
     expect((await files()).sort()).toEqual(room.photos!.map((p) => p.file).sort());
     expect(await files('neu')).toHaveLength(0);
-    expect((await tool('get_scene')).rooms[0].photos[1]).toEqual({ file: room.photos![1].file, surfaces: [room.openings[0].id] });
+    expect((await tool('get_scene')).rooms[0].photos[1]).toEqual({ file: room.photos![1].file, surfaces: [room.openings[0].id], camera: false });
     expect((await tool('get_photo', { file: room.photos![1].file })).image.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
   });
 
@@ -140,5 +142,54 @@ describe('Raumscan mit Fotos', () => {
     expect((await photos.read(pack(names.slice(1)))).photos).toHaveLength(PHOTO_LIMIT);
     expect(await code(photos.read(pack(names)))).toBe('invalid_scan');
     expect(await code(photos.read(pack(['1.jpg', '1.jpg'])))).toBe('invalid_scan');
+  });
+});
+
+describe('Fotos auswerten', () => {
+  const room = execute(emptyProject('t', 'T'), [{ command: 'create_room', args: { name: 'R', id: 'r', size: { width: 3, depth: 3 }, height: 2.5 } }]).project.rooms[0];
+  // Kamera in der Raummitte, schräg nach rechts unten auf die Nordwand gerichtet und leicht verdreht gehalten.
+  const unit = (v: Vec3) => { const l = Math.hypot(...v); return v.map((x) => x / l) as Vec3; }, x3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const forward = unit([0.3, 1, -0.25]), right = unit(x3(forward, unit([0.1, 0, 1]))), down = x3(forward, right);
+  const camera: PhotoCamera = { position: [1.4, 1, 1.6], right, down, focal: [360, 360], center: [239.5, 319.5], size: [480, 640] };
+
+  it('blicken aus derselben Kameraposition wie das Foto', () => {
+    const p = photoPose(camera), [u, v] = toPhoto(camera, p.target)!;
+    expect(u).toBeCloseTo(239.5);
+    expect(v).toBeCloseTo(319.5);
+    expect(p.fov).toBeCloseTo((2 * Math.atan(320 / 360) * 180) / Math.PI);
+    // "Oben" liegt senkrecht über der Bildmitte, auch bei verdrehter Kamera.
+    const above = toPhoto(camera, p.target.map((q, i) => q + p.up![i] * 0.1) as Vec3)!;
+    expect(above[0]).toBeCloseTo(239.5);
+    expect(above[1]).toBeLessThan(319.5);
+    expect(toPhoto(camera, [1.4, 0, 1.6])).toBeNull();
+  });
+
+  it('zeigen eine Wand entzerrt im richtigen Maßstab', async () => {
+    // Foto einer Wand, die bis 1,2 m rot ist, links von 1,5 m dunkel und rechts davon hell.
+    const px = Buffer.alloc(480 * 640 * 3);
+    for (let v = 0; v < 640; v++) for (let u = 0; u < 480; u++) {
+      const d = forward.map((f, i) => f + (right[i] * (u - 239.5)) / 360 + (down[i] * (v - 319.5)) / 360), t = (3 - 1) / d[1], x = 1.4 + d[0] * t, z = 1.6 + d[2] * t, o = (v * 480 + u) * 3;
+      px[o] = z < 1.2 ? 220 : 0; px[o + 2] = x < 1.5 ? 40 : 200;
+    }
+    const jpeg = await sharp(px, { raw: { width: 480, height: 640, channels: 3 } }).jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer();
+    const flat = (await flatten(jpeg, camera, flatSurface(room, 'r.w2'), 1000))!, { data, info } = await sharp(flat.image).raw().toBuffer({ resolveWithObject: true }), { a, b } = flat.part;
+    // Neben den Rasterlinien ablesen.
+    const at = (s: number, h: number) => { const i = (Math.floor(((b[1] - h) / (b[1] - b[0])) * info.height) * info.width + Math.floor(((s - a[0]) / (a[1] - a[0])) * info.width)) * 3; return [data[i] > 110, data[i + 2] > 120]; };
+    expect(at(1.45, 1.17)).toEqual([true, false]);
+    expect(at(1.45, 1.23)).toEqual([false, false]);
+    expect(at(1.55, 1.17)).toEqual([true, true]);
+    expect(at(1.55, 1.23)).toEqual([false, true]);
+    expect(await flatten(jpeg, camera, flatSurface(room, 'r.w4'), 1000)).toBeNull();
+  });
+
+  it('melden Fotos ohne Kamera und unbekannte Flächen verständlich', async () => {
+    const { scan } = await tool('read_scan', { file: FILE });
+    await tool('create_project', { name: 'Neu', scan });
+    const [first, second] = store.project.rooms[0].photos!;
+    expect((await tool('get_photo', { file: first.file, surface: 'floor' })).shown).toBeDefined();
+    expect(await code(tool('get_photo', { file: second.file, surface: 'floor' }))).toBe('photo_without_camera');
+    expect(await code(tool('compare_photo', { file: second.file }))).toBe('photo_without_camera');
+    expect(await code(tool('get_photo', { file: first.file, surface: 'quatsch' }))).toBe('surface_not_found');
+    expect(await code(tool('compare_photo', { file: 'fehlt.jpg' }))).toBe('photo_not_found');
   });
 });

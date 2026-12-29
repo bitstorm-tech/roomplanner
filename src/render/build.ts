@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
-import type { Project, Room, Vec2 } from '../../shared/model.ts';
+import type { Furniture, Project, Room, Vec2 } from '../../shared/model.ts';
 import { capTop, ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
-import { PROJECTION } from '../../shared/furniture.ts';
+import { PROJECTION, wallBehind } from '../../shared/furniture.ts';
 import { MATERIAL_BY_ID } from '../../shared/materials.ts';
 import { buildFurniture } from './furniture.ts';
 import { buildGlassBlocks } from './glassBlocks.ts';
@@ -129,7 +129,8 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     mesh(g, outside, facade(), { ...data, part: 'wall' });
     mesh(g, cap, sectionCut(), { ...data, part: 'wall' });
     mesh(g, sill, floorMat, { room: room.id, part: 'floor' });
-    if (room.skirting) skirting(g, room, i, holes, room.skirting, data);
+    if (room.skirting) molding(g, room, i, holes, room.skirting, data);
+    if (lower?.trim) molding(g, room, i, holes, lower.trim, data, split);
     for (const h of holes) if (h.own) (h.opening.type === 'window' ? buildWindow : h.opening.type === 'door' ? buildDoor : () => {})(g, h, { ...data, opening: h.opening.id }, out);
   });
 
@@ -137,6 +138,12 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
   await Promise.all(room.furniture.map(async (f) => {
     try {
       const { group: piece, glass: panes } = await buildFurniture(f, { room: room.id, furniture: f.id });
+      const wall = f.asset === PROJECTION && f.params?.cover === 'wall' ? wallBehind(room, f)?.index : undefined;
+      if (wall !== undefined) {
+        // Der Belag, der an der Wand auf halber Höhe des Vorsprungs liegt.
+        const lower = finishes[wall].lower;
+        coverProjection(piece, f, lower && lower.height > f.elevation + f.size[2] / 2 ? lowerMats[wall]! : wallMats[wall]);
+      }
       group.add(piece);
       if (f.asset !== PROJECTION) out.furniture.push(piece);
       out.tracedOnly.push(...panes);
@@ -147,6 +154,19 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     }
   }));
   return group;
+}
+
+/** Überzieht eine Vorwand rundum mit dem Belag der Wand, das Muster an jeder Seite senkrecht ausgerichtet. */
+function coverProjection(piece: THREE.Group, f: Furniture, material: THREE.Material) {
+  const [w, d, h] = f.size, x = w / 2, q = new Faces(), left = f.position[0] + f.position[1];
+  q.quad([[-x, 0, d], [x, 0, d], [x, h, d], [-x, h, d]], [0, 0, 1], (p) => [p[0] + left, p[1]]);
+  q.quad([[-x, h, 0], [x, h, 0], [x, h, d], [-x, h, d]], [0, 1, 0], (p) => [p[0] + left, h + d - p[2]]);
+  q.quad([[-x, 0, 0], [-x, 0, d], [-x, h, d], [-x, h, 0]], [-1, 0, 0], (p) => [p[2] - d - x + left, p[1]]);
+  q.quad([[x, 0, 0], [x, 0, d], [x, h, d], [x, h, 0]], [1, 0, 0], (p) => [x + d - p[2] + left, p[1]]);
+  const body = piece.children[0] as THREE.Mesh;
+  body.geometry.dispose();
+  body.geometry = q.build();
+  body.material = material;
 }
 
 function polygon(f: Faces, pts: Vec2[], h: (p: Vec2) => number, n: P3) {
@@ -205,9 +225,14 @@ function miters(room: Room, i: number): [number, number] {
   }) as [number, number];
 }
 
-function skirting(g: THREE.Group, room: Room, i: number, holes: WallHole[], spec: { height: number; color: string }, data: object) {
-  const f = wallFrame(room, i), d = 0.014, c = 0.004, h = spec.height, [m0, m1] = miters(room, i);
-  const blocks = holes.filter((x) => x.bottom < h).map((x) => { const e = x.opening.type === 'door' ? CASING : 0; return [x.from - e, x.to + e]; });
+/** Sockelleiste oder, ab der Höhe base, Abschlussleiste über einem Belag. */
+function molding(g: THREE.Group, room: Room, i: number, holes: WallHole[], spec: { height: number; color: string }, data: object, base = 0) {
+  const f = wallFrame(room, i), d = 0.014, c = Math.min(0.004, spec.height / 3), h = base + spec.height, top = wallTop(room, i), [m0, m1] = miters(room, i);
+  const blocks = holes.filter((x) => x.bottom < h && x.top > base).map((x) => { const e = x.opening.type === 'door' ? CASING : 0; return [x.from - e, x.to + e]; });
+  // Wo die Decke zu niedrig ist, entfällt die Leiste.
+  const cuts = capTop(top, h);
+  for (let k = 0; k + 1 < cuts.length; k++) if (Math.min(cuts[k][1], cuts[k + 1][1]) < h - 1e-6) blocks.push([cuts[k][0], cuts[k + 1][0]]);
+  blocks.sort((a, b) => a[0] - b[0]);
   const runs: { a: number; b: number; ma: number; mb: number }[] = [];
   let s = 0, open = true;
   for (const [a, b] of blocks) {
@@ -218,11 +243,12 @@ function skirting(g: THREE.Group, room: Room, i: number, holes: WallHole[], spec
   const q = new Faces(), uv = (v: P3): [number, number] => [v[0], v[1]];
   for (const { a, b, ma, mb } of runs) {
     const A = (z: number) => a + ma * z, B = (z: number) => b + mb * z, r = Math.SQRT1_2;
-    q.quad([[A(d), 0, d], [B(d), 0, d], [B(d), h - c, d], [A(d), h - c, d]], [0, 0, 1], uv);
+    q.quad([[A(d), base, d], [B(d), base, d], [B(d), h - c, d], [A(d), h - c, d]], [0, 0, 1], uv);
     q.quad([[A(d), h - c, d], [B(d), h - c, d], [B(d - c), h, d - c], [A(d - c), h, d - c]], [0, r, r], uv);
     q.quad([[A(d - c), h, d - c], [B(d - c), h, d - c], [b, h, 0], [a, h, 0]], [0, 1, 0], uv);
-    if (!ma) q.quad([[a, 0, 0], [a, 0, d], [a, h - c, d], [a, h, 0]], [-1, 0, 0], uv);
-    if (!mb) q.quad([[b, 0, 0], [b, 0, d], [b, h - c, d], [b, h, 0]], [1, 0, 0], uv);
+    if (base) q.quad([[a, base, 0], [b, base, 0], [B(d), base, d], [A(d), base, d]], [0, -1, 0], uv);
+    if (!ma) q.quad([[a, base, 0], [a, base, d], [a, h - c, d], [a, h, 0]], [-1, 0, 0], uv);
+    if (!mb) q.quad([[b, base, 0], [b, base, d], [b, h - c, d], [b, h, 0]], [1, 0, 0], uv);
   }
   if (q.empty) return;
   const m = new THREE.Mesh(q.build(), lacquer(spec.color));

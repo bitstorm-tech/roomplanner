@@ -86,10 +86,19 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 Boden, Wände und Decke haben je ein Material, einzelne Wände auf Wunsch ein eigenes. Farben sind meist frei wählbar.
 
-- **Geteilte Wand:** Unter **Aufteilung** „unten anders“ wählen und die Höhe eintragen, z. B. Fliesen bis 1,20 m und darüber Farbe. Das geht für alle Wände des Raums oder nur für eine. Fliesen und Profilholz stehen dabei 9 mm vor der Wand, an den Raummaßen ändert das nichts.
+- **Geteilte Wand:** Unter **Aufteilung** „unten anders“ wählen und die Höhe eintragen, z. B. Fliesen bis 1,20 m und darüber Farbe. Das geht für alle Wände des Raums oder nur für eine. Fliesen und Profilholz stehen dabei 9 mm vor der Wand, an den Raummaßen ändert das nichts. Auf Wunsch sitzt eine Abschlussleiste darauf. Eine Vorwand bekommt mit **Oberfläche** „wie die Wand“ denselben Belag.
 - **Fliesen:** Breite, Höhe, Verband, Fugenbreite, Fugenfarbe, Glanz und Verlegerichtung sind einstellbar. Das Muster beginnt an der Wand unten links mit einer ganzen Fliese, auf dem Boden am Nullpunkt des Grundrisses.
 
 Agenten finden die Auswahl in `list_materials` und setzen sie mit `update_room` und `update_wall`: `lower` teilt eine Wand, `tiles` stellt Fliesen ein.
+
+### Aus den Fotos eines Scans
+
+Nach einem Scan steht der Raum neutral da. Bitte dann einen verbundenen Agenten, die Oberflächen aus den Fotos zu übernehmen. Der Ablauf dafür steht in seiner Anleitung (`get_guide`):
+
+- `get_photo` zeigt ein Foto, mit `surface` entzerrt auf eine Wand, den Boden oder die Decke samt Raster in Metern. Daran liest er Fliesenformat und Höhen ab. Ein einzelnes Foto ist dabei auf etwa 3 cm genau, deshalb mittelt er mehrere.
+- `compare_photo` stellt das Foto neben das Modell aus derselben Kameraposition. Dafür muss der Raumplaner im Browser geöffnet sein.
+
+Farben bleiben eine Schätzung, weil das Licht im Raum sie verfälscht.
 
 ## Räume mit dem iPhone scannen
 

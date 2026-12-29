@@ -31,8 +31,8 @@ export interface Finish {
 
 /** Oberfläche einer Wand. Mit lower ist sie geteilt, z. B. unten Fliesen und oben Farbe. */
 export interface WallFinish extends Finish {
-  /** Unterer Teil vom Boden bis height. */
-  lower?: Finish & { height: number };
+  /** Unterer Teil vom Boden bis height, auf Wunsch mit einer Abschlussleiste darüber. */
+  lower?: Finish & { height: number; trim?: { height: number; color: string } };
 }
 
 export interface Wall {

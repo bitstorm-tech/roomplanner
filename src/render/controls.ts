@@ -166,6 +166,8 @@ export class ViewControls {
 export function applyPose(camera: THREE.PerspectiveCamera, pose: CameraPose) {
   camera.fov = pose.fov;
   camera.position.set(...toWorld([pose.position[0], pose.position[1]], pose.position[2]));
+  const [x, y, z] = pose.up ?? [0, 0, 1];
+  camera.up.set(x, z, -y);
   camera.lookAt(...toWorld([pose.target[0], pose.target[1]], pose.target[2]));
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();

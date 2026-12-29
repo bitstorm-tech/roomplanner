@@ -4,7 +4,8 @@ import path from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import sharp from 'sharp';
 import { CommandError } from '../shared/commands.ts';
-import type { Project } from '../shared/model.ts';
+import type { PhotoCamera, Project } from '../shared/model.ts';
+import { toPhoto, visiblePart, type Flat } from '../shared/photo.ts';
 import { PHOTO_FILE, PHOTO_LIMIT, type Scan } from '../shared/scan.ts';
 
 const MB = 1_000_000;
@@ -88,6 +89,46 @@ export class Photos {
     if (!full) throw new CommandError('photo_not_found', `Das Foto "${file}" gibt es nicht.`, 'Dateinamen stehen in get_scene unter photos.');
     return size ? sharp(full).resize(size, size, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer() : fs.readFile(full);
   }
+}
+
+/** Farbe außerhalb des Fotos. */
+const EMPTY = 128;
+
+/** Entzerrt ein Foto auf eine ebene Fläche, sodass Maße ablesbar sind, und legt ein Raster in Metern darüber. */
+export async function flatten(jpeg: Buffer, c: PhotoCamera, f: Flat, longest: number): Promise<{ image: Buffer; part: NonNullable<ReturnType<typeof visiblePart>> } | null> {
+  const part = visiblePart(c, f);
+  if (!part) return null;
+  const { data, info } = await sharp(jpeg).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  // Die Kamera gilt für die Größe, in der die App das Foto aufgenommen hat.
+  const kx = info.width / c.size[0], ky = info.height / c.size[1], wide = part.a[1] - part.a[0], high = part.b[1] - part.b[0];
+  const scale = Math.min(longest / Math.max(wide, high), 1500), W = Math.max(1, Math.round(wide * scale)), H = Math.max(1, Math.round(high * scale)), out = Buffer.alloc(W * H * 3, EMPTY);
+  for (let j = 0; j < H; j++)
+    for (let i = 0; i < W; i++) {
+      const a = part.a[0] + (i + 0.5) / scale, b = part.b[1] - (j + 0.5) / scale, q = f.on(a, b) ? toPhoto(c, f.at(a, b)) : null;
+      if (!q) continue;
+      const x = q[0] * kx - 0.5, y = q[1] * ky - 0.5, x0 = Math.floor(x), y0 = Math.floor(y);
+      if (x0 < 0 || y0 < 0 || x0 + 1 >= info.width || y0 + 1 >= info.height) continue;
+      const u = x - x0, v = y - y0, k = (y0 * info.width + x0) * 3, l = k + info.width * 3, o = (j * W + i) * 3;
+      for (let n = 0; n < 3; n++) out[o + n] = (data[k + n] * (1 - u) + data[k + 3 + n] * u) * (1 - v) + (data[l + n] * (1 - u) + data[l + 3 + n] * u) * v;
+    }
+  return { image: await sharp(out, { raw: { width: W, height: H, channels: 3 } }).composite([{ input: Buffer.from(grid(part, scale, W, H)) }]).jpeg({ quality: 88 }).toBuffer(), part };
+}
+
+function grid(part: { a: [number, number]; b: [number, number] }, scale: number, W: number, H: number): string {
+  // Feine Linien alle 10 cm, beschriftete alle 50 cm. Bei kleinen Ausschnitten jede.
+  const all = Math.max(W, H) / scale < 1, lines: string[] = [];
+  const each = ([from, to]: [number, number], draw: (n: number, strong: boolean) => void) => { for (let n = Math.ceil(from * 10 - 1e-6); n <= to * 10 + 1e-6; n++) draw(n, n % 5 === 0); };
+  const line = (x1: number, y1: number, x2: number, y2: number, strong: boolean) => lines.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#00e5ff" stroke-width="${strong ? 2 : 1}" stroke-opacity="${strong ? 0.9 : 0.45}"/>`);
+  const text = (x: number, y: number, n: number) => lines.push(`<text x="${x}" y="${y}" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="bold" fill="#fff" stroke="#000" stroke-width="4" paint-order="stroke">${(n / 10).toFixed(1)}</text>`);
+  each(part.a, (n, strong) => { const x = (n / 10 - part.a[0]) * scale; line(x, 0, x, H, strong); if (strong || all) text(Math.min(x + 4, W - 34), H - 8, n); });
+  each(part.b, (n, strong) => { const y = (part.b[1] - n / 10) * scale; line(0, y, W, y, strong); if (strong || all) text(4, Math.max(y - 5, 18), n); });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${lines.join('')}</svg>`;
+}
+
+/** Foto links, berechnetes Bild rechts, gleich groß. */
+export async function sideBySide(photo: Buffer, image: Buffer, width: number, height: number): Promise<Buffer> {
+  const gap = 8, fit = (b: Buffer) => sharp(b).resize(width, height, { fit: 'fill' }).toBuffer();
+  return sharp({ create: { width: width * 2 + gap, height, channels: 3, background: '#ffffff' } }).composite([{ input: await fit(photo), left: 0, top: 0 }, { input: await fit(image), left: width + gap, top: 0 }]).jpeg({ quality: 88 }).toBuffer();
 }
 
 function json(bytes: Uint8Array): unknown {

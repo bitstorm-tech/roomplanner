@@ -6,13 +6,15 @@ import { COMMANDS, CommandError, execute, type CommandCall } from '../shared/com
 import { MATERIALS } from '../shared/materials.ts';
 import { describeProject, summarize } from '../shared/describe.ts';
 import { resolveView, type ViewSpec } from '../shared/camera.ts';
+import { cameraOf, findPhoto, flatSurface, photoPose } from '../shared/photo.ts';
+import { round } from '../shared/geometry.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
 import { blenderGuide, codeGuide, GUIDE, missingAssetHint } from '../shared/guide.ts';
 import type { AssetInfo } from '../shared/assets.ts';
 import { findBlender, type Assets } from './assets.ts';
 import type { Store } from './store.ts';
 import type { Clients } from './clients.ts';
-import { SCAN_LIMIT, type Photos } from './photos.ts';
+import { flatten, SCAN_LIMIT, sideBySide, type Photos } from './photos.ts';
 
 export interface ToolResult {
   data: Record<string, unknown>;
@@ -160,14 +162,40 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
     {
       name: 'get_photo',
       title: 'Foto ansehen',
-      description: 'Zeigt ein Foto des echten Raums aus einem Raumscan. Welche es gibt und welche Flächen sie zeigen, steht in get_scene unter photos.',
-      input: z.strictObject({ file: z.string().describe('Dateiname aus get_scene.'), size: z.int().min(200).max(2048).default(1280).describe('Längste Seite in Bildpunkten.') }),
+      description: 'Zeigt ein Foto des echten Raums aus einem Raumscan. Welche es gibt und welche Flächen sie zeigen, steht in get_scene unter photos. Mit surface kommt es entzerrt: die Fläche von vorn mit einem Raster in Metern (fein alle 10 cm, kräftig alle 50 cm), an dem sich Fliesenformat, Höhe eines Belags und Lage von Fenstern ablesen lassen. Was vor der Fläche steht, etwa eine Vorwand, erscheint dort verzerrt.',
+      input: z.strictObject({ file: z.string().describe('Dateiname aus get_scene.'), surface: z.string().optional().describe('Entzerrt auf diese Fläche: floor, ceiling, eine Wand-ID oder die ID einer Öffnung. Nur bei Fotos mit camera: true.'), room: z.string().optional().describe('Nur nötig, wenn dasselbe Foto zu mehreren Räumen gehört.'), size: z.int().min(200).max(2048).default(1280).describe('Längste Seite in Bildpunkten.') }),
       readOnly: true,
-      run: async (a) => ({
+      run: async (a) => {
+        if (a.surface) {
+          const hit = findPhoto(store.project, a.file, a.room ?? store.project.rooms.find((r) => [...r.walls, ...r.openings].some((x) => x.id === a.surface))?.id), surface = flatSurface(hit.room, a.surface);
+          const flat = await flatten(await photos.image(a.file), cameraOf(hit), surface, a.size);
+          if (!flat) throw new CommandError('surface_not_visible', `Auf diesem Foto ist "${a.surface}" nicht zu sehen.`, `Es zeigt: ${hit.photo.surfaces.join(', ')}`);
+          const [x, y] = [flat.part.a, flat.part.b].map((v) => v.map((n) => round(n)));
+          return { data: { room: hit.room.id, surface: a.surface, axes: surface.axes, shown: { x, y } }, image: flat.image, imageType: 'image/jpeg' };
+        }
+        return {
         data: { rooms: store.project.rooms.flatMap((r) => (r.photos ?? []).filter((p) => p.file === a.file).map((p) => ({ room: r.id, surfaces: p.surfaces, ...(p.camera ? { camera: p.camera } : {}) }))) },
         image: await photos.image(a.file, a.size),
         imageType: 'image/jpeg',
+        };
+      },
+    },
+    {
+      name: 'compare_photo',
+      title: 'Foto mit dem Modell vergleichen',
+      description: 'Berechnet das Modell aus genau der Kameraposition eines Fotos und stellt beide nebeneinander: links das Foto, rechts das Modell. Zum Prüfen von Oberflächen, Höhen, Türen und Fenstern. Geht nur bei Fotos mit camera: true und braucht ein geöffnetes Browserfenster der App. Das Licht ist verschieden, also Muster, Maße und Farbverhältnisse vergleichen, nicht die Helligkeit.',
+      input: z.strictObject({
+        file: z.string().describe('Dateiname aus get_scene.'),
+        room: z.string().optional().describe('Nur nötig, wenn dasselbe Foto zu mehreren Räumen gehört.'),
+        size: z.int().min(300).max(1600).default(1000).describe('Längste Seite jedes der beiden Bilder in Bildpunkten.'),
+        quality: z.enum(['draft', 'photo', 'final']).default('draft'),
       }),
+      readOnly: true,
+      run: async (a) => {
+        const hit = findPhoto(store.project, a.file, a.room), c = cameraOf(hit), k = a.size / Math.max(...c.size), [width, height] = c.size.map((v) => Math.round(v * k)), revision = store.project.revision;
+        const image = await clients.render({ pose: photoPose(c), width, height, samples: QUALITY[a.quality as keyof typeof QUALITY], cutaway: false, furniture: true });
+        return { data: { revision, room: hit.room.id, surfaces: hit.photo.surfaces, left: 'Foto', right: 'Modell' }, image: await sideBySide(await photos.image(a.file, a.size), image, width, height), imageType: 'image/jpeg' };
+      },
     },
     ...COMMANDS.map((c): Tool => ({
       name: c.name,
