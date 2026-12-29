@@ -15,8 +15,8 @@ final class PhotoRecorder {
     private var timer: Timer?
     private var last: (time: Double, camera: PhotoCamera)?
     private var pool = PhotoPool(), busy = false
-    /// Nur auf queue verwenden: die Kamera zum gedrehten Bild je id.
-    private var stored: [Int: PhotoCamera] = [:]
+    /// Nur auf queue verwenden: Kamera zum gedrehten Bild und Aufnahmezeit je id.
+    private var stored: [Int: (camera: PhotoCamera, time: Double)] = [:]
     private let image = PhotoImage()
 
     init(session: ARSession) { self.session = session }
@@ -32,14 +32,14 @@ final class PhotoRecorder {
         timer = nil
     }
 
-    /// Wählt die Fotos aus und liefert sie auf dem Haupt-Thread.
-    func finish(_ raw: RawScan, _ done: @escaping ([Taken]) -> Void) {
+    /// Wählt die Fotos aus und liefert sie auf dem Haupt-Thread. correction rückt ihre Kameras so zurecht wie die Punktwolke.
+    func finish(_ raw: RawScan, correction: DriftCorrection?, _ done: @escaping ([Taken]) -> Void) {
         stop()
         let shots = pool.shots
         queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
             // Ohne geschlossenen Umriss gibt es auch keinen Raum, zu dem die Fotos gehören.
             let saved = shots.filter { stored[$0.id] != nil }, chosen = (try? SurfaceGrid(raw))?.choose(saved) ?? []
-            let taken = chosen.map { c in Taken(photo: ScanPhoto(surfaces: c.surfaces, camera: stored[c.id], blur: saved.first { $0.id == c.id }!.blur), file: Self.file(c.id)) }
+            let taken = chosen.map { c in Taken(photo: ScanPhoto(surfaces: c.surfaces, camera: stored[c.id].map { s in correction?.apply(s.camera, time: s.time) ?? s.camera }, blur: saved.first { $0.id == c.id }!.blur), file: Self.file(c.id)) }
             let kept = Set(chosen.map(\.id))
             for id in stored.keys where !kept.contains(id) { try? FileManager.default.removeItem(at: Self.file(id)) }
             DispatchQueue.main.async { done(taken) }
@@ -59,17 +59,17 @@ final class PhotoRecorder {
         let buffer = frame.capturedImage
         busy = true
         queue.async { [weak self] in
-            self?.store(buffer, camera, id: shot.id, dropped: shot.dropped)
+            self?.store(buffer, camera, time, id: shot.id, dropped: shot.dropped)
             DispatchQueue.main.async { self?.busy = false }
         }
     }
 
-    private func store(_ buffer: CVPixelBuffer, _ camera: PhotoCamera, id: Int, dropped: Int?) {
+    private func store(_ buffer: CVPixelBuffer, _ camera: PhotoCamera, _ time: Double, id: Int, dropped: Int?) {
         if let dropped {
             stored[dropped] = nil
             try? FileManager.default.removeItem(at: Self.file(dropped))
         }
         guard let (data, upright) = image.jpeg(buffer, camera: camera), (try? data.write(to: Self.file(id))) != nil else { return }
-        stored[id] = upright
+        stored[id] = (upright, time)
     }
 }

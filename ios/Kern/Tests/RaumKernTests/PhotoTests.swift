@@ -142,12 +142,10 @@ final class PhotoTests: XCTestCase {
             ScanPhoto(surfaces: [.opening(0)]),
         ]
         let images = [try tinyJPEG(red: 0.8), try tinyJPEG(red: 0.2)], photos = record.photos!
-        let data = try ScanPackage.data(record) { photo in images[photos.firstIndex(of: photo)!] }
-
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), file = folder.appending(path: "a.zip")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try data.write(to: file)
+        try ScanPackage.write(record, to: file) { photo in images[photos.firstIndex(of: photo)!] }
         let unzip = Process()
         unzip.executableURL = URL(filePath: "/usr/bin/unzip")
         unzip.arguments = ["-q", file.path, "-d", folder.path]
@@ -167,7 +165,7 @@ final class PhotoTests: XCTestCase {
 
         // Beispiel für "bun test".
         if ProcessInfo.processInfo.environment["BEISPIEL_SCHREIBEN"] != nil {
-            try data.write(to: URL(filePath: #filePath).appending(path: "../../../../../tests/beispiel.raumscan").standardizedFileURL)
+            try Data(contentsOf: file).write(to: URL(filePath: #filePath).appending(path: "../../../../../tests/beispiel.raumscan").standardizedFileURL)
         }
     }
 

@@ -83,7 +83,7 @@ final class SegmentTests: XCTestCase {
         var scan = SimulatedScan(size: SIMD3(2.4, 3.1, 2.4), seed: 5)
         scan.seconds = 24
         var (segments, _) = scan.run()
-        let (_, alignment) = segments.merged()
+        let (_, alignment, _) = segments.merged()
         XCTAssertGreaterThan(alignment.moves.count, 5)
         XCTAssertGreaterThan(alignment.before, 0.004)
         XCTAssertLessThan(alignment.after, alignment.before * 0.7)
@@ -103,7 +103,7 @@ final class SegmentTests: XCTestCase {
             if let v = ProcessInfo.processInfo.environment["DRIFT"].flatMap(Double.init) { scan.walk *= v; scan.turn *= v; scan.jump *= v }
             if let v = ProcessInfo.processInfo.environment["SPRUNG"].flatMap(Double.init) { scan.jump *= v }
             var (segments, plain) = scan.run()
-            let t = Date(), (cloud, alignment) = segments.merged(), took = Date().timeIntervalSince(t)
+            let t = Date(), (cloud, alignment, _) = segments.merged(), took = Date().timeIntervalSince(t)
             let a = Array(plain.points.filter { $0.hits >= 2 }), b = Array(cloud.points)
             let was = [0, 1].map { (span(a, $0, size[$0]) - size[$0]) * 1000 }, now = [0, 1].map { (span(b, $0, size[$0]) - size[$0]) * 1000 }
             var random = SimulatedScan.Random(s: UInt64(1000 + i))

@@ -16,6 +16,8 @@ struct Survey: Codable, Equatable {
     var walls: [Wall]
     /// Die Verschiebung unterwegs ist herausgerechnet. Punktwolken aus früheren Versionen der App sind es nicht.
     var aligned: Bool
+    /// Ecken in den Koordinaten des Scans, passend zu den Fotos. nil bei Räumen aus früheren Versionen der App.
+    var corners: [Vec]?
 }
 
 extension Survey {
@@ -62,6 +64,7 @@ extension Survey {
             return Wall(sigma: (base * base + f.spread * f.spread + pow((f.split ?? 0) / 2, 2)).squareRoot(), split: f.split, found: true)
         }
         plan = try ScannedPlan(raw, corners: refined)
+        self.corners = refined
         let lengths = plan.corners.wallLengths, sigma = walls.map(\.sigma)
         // Die Länge einer Wand hängt an der Lage ihrer beiden Nachbarn.
         plan.sigma = lengths.indices.map { i in

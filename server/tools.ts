@@ -7,11 +7,12 @@ import { MATERIALS } from '../shared/materials.ts';
 import { describeProject, summarize } from '../shared/describe.ts';
 import { resolveView, type ViewSpec } from '../shared/camera.ts';
 import { cameraOf, findPhoto, flatSurface, photoPose } from '../shared/photo.ts';
-import { round } from '../shared/geometry.ts';
+import { round, signedArea } from '../shared/geometry.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
 import { blenderGuide, codeGuide, GUIDE, missingAssetHint } from '../shared/guide.ts';
 import type { AssetInfo } from '../shared/assets.ts';
 import { findBlender, type Assets } from './assets.ts';
+import { isHome, type HomeScan, type Scan } from '../shared/scan.ts';
 import type { Store } from './store.ts';
 import type { Clients } from './clients.ts';
 import { flatten, SCAN_LIMIT, sideBySide, type Photos } from './photos.ts';
@@ -69,6 +70,16 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
     ...(m.footprint ? { footprint: m.footprint } : {}),
     ...(typeof m.version === 'string' ? { params: m.params } : { version: m.version, versions: assets.versions(m.id) }),
   });
+
+  /** Liest eine Datei der iPhone-App von diesem Rechner. */
+  const readFile = async (file: string): Promise<Scan | HomeScan> => {
+    const size = path.isAbsolute(file) ? await fs.stat(file).then((s) => (s.isFile() ? s.size : null), () => null) : null;
+    if (size === null) throw new CommandError('file_not_found', `Die Datei "${file}" gibt es nicht.`, 'Absoluten Pfad angeben.');
+    if (size > SCAN_LIMIT) throw new CommandError('invalid_scan', 'Die Datei ist zu groß für einen Raumscan.');
+    return photos.read(await fs.readFile(file));
+  };
+  const filePath = z.string().describe('Absoluter Pfad der Datei.');
+  const importHome = COMMANDS.find((c) => c.name === 'import_home')!;
 
   const tools: Tool[] = [
     { name: 'get_guide', title: 'Anleitung', description: 'Kurzanleitung mit Konventionen und empfohlenem Ablauf. Vor der ersten Änderung lesen.', input: z.strictObject({}), readOnly: true, run: async () => ({ data: { guide: GUIDE } }) },
@@ -149,14 +160,18 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
     {
       name: 'read_scan',
       title: 'Raumscan lesen',
-      description: 'Liest eine Datei der iPhone-App "Raumscan" (*.raumscan, auch ältere *.raumscan.json) von diesem Rechner. Das Ergebnis scan unverändert an import_scan, replace_with_scan oder create_project weitergeben. Die Fotos aus der Datei gehören danach zum Raum, get_photo zeigt sie.',
-      input: z.strictObject({ file: z.string().describe('Absoluter Pfad der Datei.') }),
+      description: 'Liest eine Datei der iPhone-App "Raumscan" (*.raumscan, auch ältere *.raumscan.json) von diesem Rechner. Das Ergebnis scan unverändert an import_scan, replace_with_scan oder create_project weitergeben. Enthält die Datei eine Wohnung, nennt home ihre Räume: alle zusammen übernimmt import_home oder create_project mit file, einen einzelnen liefert read_scan mit room als scan. Die Fotos aus der Datei gehören danach zum Raum, get_photo zeigt sie.',
+      input: z.strictObject({ file: filePath, room: z.int().min(1).optional().describe('Nur bei einer Wohnung: Nummer des Raums aus home, gezählt ab 1.') }),
       readOnly: true,
       run: async (a) => {
-        const size = path.isAbsolute(a.file) ? await fs.stat(a.file).then((s) => (s.isFile() ? s.size : null), () => null) : null;
-        if (size === null) throw new CommandError('file_not_found', `Die Datei "${a.file}" gibt es nicht.`, 'Absoluten Pfad angeben.');
-        if (size > SCAN_LIMIT) throw new CommandError('invalid_scan', 'Die Datei ist zu groß für einen Raumscan.');
-        return { data: { scan: await photos.read(await fs.readFile(a.file)) } };
+        const scan = await readFile(a.file);
+        if (!isHome(scan)) return { data: { scan } };
+        if (a.room) {
+          if (a.room > scan.rooms.length) throw new CommandError('room_not_found', `Die Datei enthält nur ${scan.rooms.length} Räume.`);
+          return { data: { scan: scan.rooms[a.room - 1].scan } };
+        }
+        // Ohne die Einzelheiten: Alle Räume mit Fotos wären sehr viel Text, den import_home mit file nicht braucht.
+        return { data: { home: { name: scan.name, rooms: scan.rooms.map(({ scan: s }, i) => ({ room: i + 1, name: s.name, area: round(Math.abs(signedArea(s.corners)), 2), height: s.height, openings: s.openings?.length ?? 0, photos: s.photos?.length ?? 0 })) }, nextStep: 'Neues Projekt: create_project mit file. Ins geöffnete Projekt: import_home mit file. Einen vorhandenen Raum ersetzen: read_scan mit room, dann replace_with_scan.' } };
       },
     },
     {
@@ -197,7 +212,20 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
         return { data: { revision, room: hit.room.id, surfaces: hit.photo.surfaces, left: 'Foto', right: 'Modell' }, image: await sideBySide(await photos.image(a.file, a.size), image, width, height), imageType: 'image/jpeg' };
       },
     },
-    ...COMMANDS.map((c): Tool => ({
+    {
+      name: 'import_home',
+      title: importHome.title,
+      description: importHome.description,
+      input: z.strictObject({ file: filePath.optional(), scan: z.record(z.string(), z.unknown()).optional().describe('Statt file: Inhalt der Datei, wie ihn der Browser liest.') }),
+      readOnly: false,
+      run: async (a) => {
+        if (!a.file === !a.scan) throw new CommandError('file_required', 'Entweder file oder scan angeben.');
+        const scan = a.scan ?? (await readFile(a.file));
+        if (!isHome(scan)) throw new CommandError('invalid_scan', 'Die Datei enthält einen einzelnen Raum.', 'read_scan und import_scan verwenden.');
+        return after(await store.run([{ command: 'import_home', args: { scan } }]));
+      },
+    },
+    ...COMMANDS.filter((c) => c !== importHome).map((c): Tool => ({
       name: c.name,
       title: c.title,
       description: c.description,
@@ -264,7 +292,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
       },
     },
     { name: 'list_projects', title: 'Projekte auflisten', description: 'Listet alle gespeicherten Projekte.', input: z.strictObject({}), readOnly: true, run: async () => ({ data: { open: store.project.id, projects: await store.list() } }) },
-    { name: 'create_project', title: 'Projekt anlegen', description: 'Legt ein Projekt an und öffnet es. Das bisherige bleibt gespeichert. Mit scan entsteht gleich der erste Raum aus einem Raumscan.', input: z.strictObject({ name: z.string().min(1).max(80), scan: z.record(z.string(), z.unknown()).optional().describe('Unveränderter Inhalt aus read_scan.') }), readOnly: false, run: async (a) => { const r = await store.create(a.name, a.scan); return r ? { data: { ...after(r).data, project: state().data.project } } : state(); } },
+    { name: 'create_project', title: 'Projekt anlegen', description: 'Legt ein Projekt an und öffnet es. Das bisherige bleibt gespeichert. Mit file oder scan entstehen gleich die Räume aus einer Datei der iPhone-App.', input: z.strictObject({ name: z.string().min(1).max(80), file: filePath.optional(), scan: z.record(z.string(), z.unknown()).optional().describe('Statt file: unveränderter Inhalt aus read_scan.') }), readOnly: false, run: async (a) => { const r = await store.create(a.name, a.scan ?? (a.file === undefined ? undefined : await readFile(a.file))); return r ? { data: { ...after(r).data, project: state().data.project } } : state(); } },
     { name: 'open_project', title: 'Projekt öffnen', description: 'Öffnet ein gespeichertes Projekt. Der Verlauf für undo beginnt danach neu.', input: z.strictObject({ id: z.string() }), readOnly: false, run: async (a) => { await store.open(a.id); return state(); } },
     {
       name: 'duplicate_project',

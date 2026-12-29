@@ -11,6 +11,8 @@ struct SegmentedCloud {
         /// Mittlerer Standort der Kamera. Um ihn dreht sich die Korrektur.
         var camera: SIMD3<Double>
         var points: [PointCloud.Point]
+        /// Erstes und letztes Tiefenbild des Abschnitts in Sekunden.
+        var from = 0.0, to = 0.0
     }
 
     /// So viele Punkte bleiben höchstens im Arbeitsspeicher, je 16 Byte.
@@ -19,7 +21,7 @@ struct SegmentedCloud {
     private(set) var segments: [Segment] = []
     private var open = PointCloud()
     private var start: (time: Double, position: SIMD3<Float>, forward: SIMD3<Float>)?
-    private var cameras = SIMD3<Double>.zero, frames = 0.0
+    private var cameras = SIMD3<Double>.zero, frames = 0.0, last = 0.0
     private var spacing: Float = 0.01
 
     var isEmpty: Bool { segments.isEmpty && open.count == 0 }
@@ -35,6 +37,7 @@ struct SegmentedCloud {
         if start == nil { start = (time, position, forward) }
         cameras += SIMD3(Double(position.x), Double(position.y), Double(position.z))
         frames += 1
+        last = time
     }
 
     mutating func add(_ p: SIMD3<Float>) { open.add(p) }
@@ -44,7 +47,7 @@ struct SegmentedCloud {
         // Einzelne Treffer sind meist Messfehler.
         let kept = open.points.filter { $0.hits >= 2 }
         guard kept.count > 500 else { return }
-        segments.append(Segment(camera: cameras / max(1, frames), points: kept))
+        segments.append(Segment(camera: cameras / max(1, frames), points: kept, from: start?.time ?? last, to: last))
         while segments.reduce(0, { $0 + $1.points.count }) > Self.limit {
             spacing *= 2
             for i in segments.indices {
@@ -55,8 +58,11 @@ struct SegmentedCloud {
         }
     }
 
+    /// Mittlerer Standort der Kamera über den ganzen Scan.
+    var middle: SIMD3<Double> { segments.isEmpty ? .zero : segments.reduce(.zero) { $0 + $1.camera } / Double(segments.count) }
+
     /// Schließt den Scan ab und liefert eine einzige, in sich stimmige Punktwolke.
-    mutating func merged() -> (cloud: PointCloud, alignment: Alignment) {
+    mutating func merged() -> (cloud: PointCloud, alignment: Alignment, correction: DriftCorrection) {
         close()
         let alignment = Alignment(segments)
         var cloud = PointCloud(spacing: spacing)
@@ -64,7 +70,7 @@ struct SegmentedCloud {
             let m = move.rotation, turn = simd_float3x3(SIMD3<Float>(m[0]), SIMD3<Float>(m[1]), SIMD3<Float>(m[2])), c = SIMD3<Float>(s.camera), t = SIMD3<Float>(s.camera + move.shift)
             for p in s.points { cloud.add(PointCloud.Point(position: turn * (p.position - c) + t, hits: p.hits)) }
         }
-        return (cloud, alignment)
+        return (cloud, alignment, DriftCorrection(segments, alignment))
     }
 }
 
@@ -72,6 +78,25 @@ extension DepthCamera {
     /// Standort und Blickrichtung in den Koordinaten der Punktwolke.
     var position: SIMD3<Float> { SIMD3(transform.columns.3.x, -transform.columns.3.z, transform.columns.3.y) }
     var forward: SIMD3<Float> { SIMD3(-transform.columns.2.x, transform.columns.2.z, -transform.columns.2.y) }
+}
+
+/// Rückt Fotos genauso zurecht wie die Punkte, die im selben Augenblick entstanden sind.
+struct DriftCorrection {
+    private let steps: [(from: Double, to: Double, camera: SIMD3<Double>, move: Alignment.Move)]
+
+    init(_ segments: [SegmentedCloud.Segment], _ alignment: Alignment) {
+        steps = zip(segments, alignment.moves).map { ($0.from, $0.to, $0.camera, $1) }
+    }
+
+    func apply(_ c: PhotoCamera, time: Double) -> PhotoCamera {
+        func away(_ s: (from: Double, to: Double, camera: SIMD3<Double>, move: Alignment.Move)) -> Double { max(s.from - time, time - s.to, 0) }
+        guard let step = steps.min(by: { away($0) < away($1) }) else { return c }
+        var m = c
+        m.position = step.move.apply(c.position, around: step.camera)
+        m.right = step.move.rotation * c.right
+        m.down = step.move.rotation * c.down
+        return m
+    }
 }
 
 /// Korrektur der einzelnen Abschnitte.
@@ -104,32 +129,61 @@ struct Alignment {
     }
 
     /// Annahmen als Standardabweichung.
-    private enum Sigma {
+    struct Sigma {
         /// Lage eines Flächenstücks. Benachbarte Stücke irren gemeinsam, deshalb größer als das Rauschen.
-        static let surface = 0.015
+        var surface = 0.015
         /// Fehler der Eigenbewegung von einem Abschnitt zum nächsten. Neigung misst das iPhone über die Schwerkraft viel genauer.
-        static let step = 0.006, yaw = 0.0015, tilt = 0.0004
+        var step = 0.006, yaw = 0.0015, tilt = 0.0004
         /// Hält nur fest, was sonst frei wäre: Lage und Drehung des Ganzen.
-        static let anchor = 0.1, anchorTurn = 0.02
+        var anchor = 0.1, anchorTurn = 0.02, anchorTilt = 0.02
+
+        /// Zwischen zwei Räumen vergehen Minuten statt Sekunden. Die Senkrechte steht fest, sonst kippt die Wohnung als Ganzes.
+        static let rooms = Sigma(step: 0.03, yaw: 0.008, tilt: 0.0004, anchor: 0.3, anchorTurn: 0.05, anchorTilt: 0.0004)
     }
 
-    private struct Surfel { var segment: Int; var center, normal: SIMD3<Double>; var weight: Double }
+    /// Flächenstücke eines ganzen Raums. Sie genügen, um ihn später an andere anzulegen.
+    struct Faces {
+        fileprivate var surfels: [Surfel]
+        var camera: SIMD3<Double>
+    }
+
+    fileprivate struct Surfel { var segment: Int; var center, normal: SIMD3<Double>; var weight: Double; var oriented = false }
 
     init(_ segments: [SegmentedCloud.Segment]) {
         moves = segments.map { _ in Move() }
         guard segments.count > 1 else { return }
-        let surfels = segments.enumerated().flatMap { Self.surfels($1.points, segment: $0) }
-        let cameras = segments.map(\.camera)
+        align(segments.enumerated().flatMap { Self.surfels($1.points, segment: $0) }, segments.map(\.camera), Sigma())
+    }
+
+    /// Legt ganze Räume aneinander, die im selben Koordinatensystem aufgenommen sind.
+    /// Durch offene Türen sieht das LiDAR Boden, Decke und Wände des Nachbarraums, daran richten sie sich aus.
+    init(rooms: [Faces]) {
+        moves = rooms.map { _ in Move() }
+        guard rooms.count > 1 else { return }
+        align(rooms.enumerated().flatMap { k, r in r.surfels.map { var s = $0; s.segment = k; return s } }, rooms.map(\.camera), .rooms)
+    }
+
+    static func faces(_ points: some Collection<PointCloud.Point>, camera: SIMD3<Double>) -> Faces {
+        // Beide Seiten einer dünnen Zwischenwand dürfen nicht als dieselbe Fläche gelten. Die Seite verrät die Kamera.
+        Faces(surfels: surfels(Array(points), segment: 0).map { s in
+            var s = s
+            if simd_dot(s.normal, camera - s.center) < 0 { s.normal = -s.normal }
+            s.oriented = true
+            return s
+        }, camera: camera)
+    }
+
+    private mutating func align(_ surfels: [Surfel], _ cameras: [SIMD3<Double>], _ sigma: Sigma) {
         let rounds = 14
         for round in 0..<rounds {
             // Erst großzügig zuordnen, dann immer strenger, damit Bewegtes und falsche Paare nicht stören.
             let tolerance = max(0.008, 0.05 * pow(0.75, Double(round)))
-            let error = improve(surfels, cameras, tolerance: tolerance)
+            let error = improve(surfels, cameras, sigma, tolerance: tolerance)
             if round == 0 { before = error }
         }
         after = Self.groups(surfels, moves, cameras).spread
         // Passt danach nichts besser zusammen, bleibt alles, wie es war.
-        if after > before { moves = segments.map { _ in Move() }; after = before }
+        if after > before { moves = moves.map { _ in Move() }; after = before }
     }
 
     /// Ebene Flächenstücke von 10 cm in den Koordinaten ihres Abschnitts.
@@ -163,15 +217,15 @@ struct Alignment {
     /// Flächenstücke verschiedener Abschnitte, die an derselben Stelle liegen und in dieselbe Richtung zeigen.
     private static func groups(_ surfels: [Surfel], _ moves: [Move], _ cameras: [SIMD3<Double>]) -> (all: [Group], spread: Double) {
         let turns = moves.map(\.rotation), size = 0.24
-        let placed = surfels.map { s in (s.segment, turns[s.segment] * (s.center - cameras[s.segment]) + cameras[s.segment] + moves[s.segment].shift, turns[s.segment] * s.normal, s.weight) }
+        let placed = surfels.map { s in (s.segment, turns[s.segment] * (s.center - cameras[s.segment]) + cameras[s.segment] + moves[s.segment].shift, turns[s.segment] * s.normal, s.weight, s.oriented) }
         var out: [Group] = [], sum = 0.0, total = 0.0
         // Zwei gegeneinander versetzte Raster: Was im einen auf der Grenze liegt, liegt im anderen in der Mitte.
         for shift in [0.0, size / 2] {
             var cells: [SIMD3<Int32>: [Group]] = [:]
-            for (segment, p, normal, weight) in placed {
+            for (segment, p, normal, weight, oriented) in placed {
                 let cell = SIMD3<Int32>(((p + shift) / size).rounded(.down))
                 var list = cells[cell] ?? []
-                let k = list.firstIndex { g in abs(simd_dot(g.normal, normal)) > 0.9 && abs(simd_dot(g.normal, p - g.members[0].center)) < 0.08 }
+                let k = list.firstIndex { g in (oriented ? simd_dot(g.normal, normal) : abs(simd_dot(g.normal, normal))) > 0.9 && abs(simd_dot(g.normal, p - g.members[0].center)) < 0.08 }
                 let member = Member(segment: segment, center: p, weight: weight, height: 0)
                 if let k {
                     // Die Richtung der Gruppe ist das Mittel ihrer Mitglieder.
@@ -192,13 +246,13 @@ struct Alignment {
     }
 
     /// Ein Schritt der Ausgleichsrechnung. Liefert die mittlere Abweichung davor.
-    private mutating func improve(_ surfels: [Surfel], _ cameras: [SIMD3<Double>], tolerance: Double) -> Double {
+    private mutating func improve(_ surfels: [Surfel], _ cameras: [SIMD3<Double>], _ sigma: Sigma, tolerance: Double) -> Double {
         let n = moves.count, size = 6 * n
         var a = [Double](repeating: 0, count: size * size), g = [Double](repeating: 0, count: size)
         func add(_ i: Int, _ j: Int, _ v: Double) { a[i * size + j] += v }
 
         let (groups, spread) = Self.groups(surfels, moves, cameras)
-        let precision = 1 / (Sigma.surface * Sigma.surface)
+        let precision = 1 / (sigma.surface * sigma.surface)
         for group in groups {
             // Die Höhe der gemeinsamen Fläche ist selbst unbekannt und wird herausgerechnet.
             var sums: [Int: [Double]] = [:], w = 0.0, wr = 0.0
@@ -222,27 +276,27 @@ struct Alignment {
         }
 
         /// Beobachtung aus einzelnen Unbekannten: Summe aus Faktor mal Unbekannter soll value werden.
-        func observe(_ terms: [(Int, Double)], _ value: Double, _ sigma: Double) {
-            let v = 1 / (sigma * sigma)
+        func observe(_ terms: [(Int, Double)], _ value: Double, _ deviation: Double) {
+            let v = 1 / (deviation * deviation)
             for (i, x) in terms { g[i] += v * x * value; for (j, y) in terms { add(i, j, v * x * y) } }
         }
         let axes = [SIMD3<Double>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)]
         for k in 0..<n {
             for i in 0..<3 {
-                observe([(6 * k + i, 1)], -moves[k].turn[i], Sigma.anchorTurn)
-                observe([(6 * k + 3 + i, 1)], -moves[k].shift[i], Sigma.anchor)
+                observe([(6 * k + i, 1)], -moves[k].turn[i], i == 2 ? sigma.anchorTurn : sigma.anchorTilt)
+                observe([(6 * k + 3 + i, 1)], -moves[k].shift[i], sigma.anchor)
             }
             guard k + 1 < n else { continue }
             let middle = (cameras[k] + cameras[k + 1]) / 2
             // ARKit rückt seine Lage manchmal ruckartig zurecht. Solche Sprünge dürfen die übrige Bahn nicht verbiegen.
-            let tear = simd_distance(moves[k].apply(middle, around: cameras[k]), moves[k + 1].apply(middle, around: cameras[k + 1])) / Sigma.step
+            let tear = simd_distance(moves[k].apply(middle, around: cameras[k]), moves[k + 1].apply(middle, around: cameras[k + 1])) / sigma.step
             let loose = (1 + tear * tear / 4).squareRoot()
             for i in 0..<3 {
-                observe([(6 * k + i, 1), (6 * k + 6 + i, -1)], moves[k + 1].turn[i] - moves[k].turn[i], i == 2 ? Sigma.yaw : Sigma.tilt)
+                observe([(6 * k + i, 1), (6 * k + 6 + i, -1)], moves[k + 1].turn[i] - moves[k].turn[i], i == 2 ? sigma.yaw : sigma.tilt)
                 // Am Übergang muss die Bahn der Kamera zusammenhängen.
                 let p = simd_cross(middle - cameras[k], axes[i]), q = simd_cross(middle - cameras[k + 1], axes[i])
                 let gap = moves[k].apply(middle, around: cameras[k])[i] - moves[k + 1].apply(middle, around: cameras[k + 1])[i]
-                observe([(6 * k, p.x), (6 * k + 1, p.y), (6 * k + 2, p.z), (6 * k + 3 + i, 1), (6 * k + 6, -q.x), (6 * k + 7, -q.y), (6 * k + 8, -q.z), (6 * k + 9 + i, -1)], -gap, Sigma.step * loose)
+                observe([(6 * k, p.x), (6 * k + 1, p.y), (6 * k + 2, p.z), (6 * k + 3 + i, 1), (6 * k + 6, -q.x), (6 * k + 7, -q.y), (6 * k + 8, -q.z), (6 * k + 9 + i, -1)], -gap, sigma.step * loose)
             }
         }
         let x = solve(&a, g)

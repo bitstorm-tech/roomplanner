@@ -69,7 +69,7 @@ app.get('/api/assets/:id/:file', async (c) => {
   if (!file) return c.json({ error: { code: 'asset_not_found', message: 'Dieses Modell gibt es nicht.' } }, 404);
   return c.body(new Uint8Array(await fs.readFile(file)), 200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, max-age=31536000, immutable' });
 });
-// Datei der iPhone-App aus dem Browser. Die Antwort geht von dort an import_scan, replace_with_scan oder create_project.
+// Datei der iPhone-App aus dem Browser. Die Antwort geht von dort an import_scan, import_home, replace_with_scan oder create_project.
 app.post('/api/scans', async (c) => {
   if (Number(c.req.header('content-length') ?? 0) > SCAN_LIMIT) throw new CommandError('invalid_scan', 'Die Datei ist zu groß für einen Raumscan.');
   return c.json({ scan: await photos.read(new Uint8Array(await c.req.arrayBuffer())) });

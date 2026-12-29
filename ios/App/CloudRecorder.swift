@@ -1,5 +1,14 @@
 import ARKit
 
+/// Was die Tiefenbilder eines Raums ergeben.
+struct CloudResult {
+    /// nil ohne Tiefendaten.
+    var file: CloudFile?
+    /// Zum Anlegen an die übrigen Räume.
+    var faces: Alignment.Faces?
+    var correction: DriftCorrection?
+}
+
 /// Sammelt während des Scans die Tiefenbilder des LiDAR in einer Punktwolke. RoomPlan läuft davon unberührt weiter.
 final class CloudRecorder {
     private let session: ARSession
@@ -20,15 +29,19 @@ final class CloudRecorder {
         timer = nil
     }
 
-    /// Liefert die fertige Punktwolke auf dem Haupt-Thread, nil ohne Tiefendaten.
-    func finish(_ done: @escaping (CloudFile?) -> Void) {
+    /// Liefert das Ergebnis auf dem Haupt-Thread.
+    func finish(_ done: @escaping (CloudResult) -> Void) {
         stop()
         // Das Ausrichten dauert ein bis einige Sekunden, solange wartet jemand.
         queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
-            let (merged, alignment) = cloud.merged()
-            let file = merged.count == 0 ? nil : CloudFile(data: merged.ply(note: alignment.note), drift: alignment.note == nil ? nil : alignment.drift)
+            let (merged, alignment, correction) = cloud.merged()
+            var result = CloudResult(correction: correction)
+            if merged.count > 0 {
+                result.file = CloudFile(data: merged.ply(note: alignment.note), drift: alignment.note == nil ? nil : alignment.drift)
+                result.faces = Alignment.faces(merged.points, camera: cloud.middle)
+            }
             cloud = SegmentedCloud()
-            DispatchQueue.main.async { done(file) }
+            DispatchQueue.main.async { done(result) }
         }
     }
 

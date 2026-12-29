@@ -56,7 +56,7 @@ export function ProjectMenu({ id, name, run, onScan }: { id: string; name: strin
           </div>
           <hr />
           <button role="menuitem" onClick={() => { setOpen(false); setAsk('create'); }}>Neues Projekt …</button>
-          <button role="menuitem" title="Legt aus einer Datei der iPhone-App Raumscan ein Projekt mit diesem Raum an" onClick={() => { close(); onScan(); }}>Neues Projekt aus Scan …</button>
+          <button role="menuitem" title="Legt aus einer Datei der iPhone-App Raumscan ein Projekt mit den gescannten Räumen an" onClick={() => { close(); onScan(); }}>Neues Projekt aus Scan …</button>
           <button role="menuitem" onClick={() => { setOpen(false); setAsk('rename'); }}>Umbenennen …</button>
           <button role="menuitem" onClick={() => act('duplicate_project', { id })}>Duplizieren</button>
           <button role="menuitem" className="remove" onClick={() => { setOpen(false); setAsk('delete'); }}>Löschen …</button>

@@ -4,6 +4,7 @@ import type { AssetLookup } from '../shared/assets.ts';
 import { refreshFurniture } from '../shared/furniture.ts';
 import { emptyProject, upgradeProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall, type ExecuteResult } from '../shared/commands.ts';
+import { isHome, type HomeScan, type Scan } from '../shared/scan.ts';
 import type { Photos } from './photos.ts';
 
 const HISTORY = 200;
@@ -143,9 +144,9 @@ export class Store {
     return refreshFurniture(upgradeProject(JSON.parse(body)), this.assets);
   }
 
-  /** scan: Inhalt eines Raumscans für den ersten Raum. */
+  /** scan: Inhalt einer Datei der iPhone-App, ein Raum oder eine Wohnung. */
   async create(name: string, scan?: object): Promise<ExecuteResult | null> {
-    const p = emptyProject(await this.freeId(name), name), r = scan ? execute(p, [{ command: 'import_scan', args: scan }], this.assets) : null;
+    const p = emptyProject(await this.freeId(name), name), r = scan ? execute(p, [isHome(scan as Scan | HomeScan) ? { command: 'import_home', args: { scan } } : { command: 'import_scan', args: scan }], this.assets) : null;
     await this.start(r?.project ?? p);
     return r;
   }

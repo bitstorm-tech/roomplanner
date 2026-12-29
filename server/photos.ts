@@ -6,11 +6,13 @@ import sharp from 'sharp';
 import { CommandError } from '../shared/commands.ts';
 import type { PhotoCamera, Project } from '../shared/model.ts';
 import { toPhoto, visiblePart, type Flat } from '../shared/photo.ts';
-import { PHOTO_FILE, PHOTO_LIMIT, type Scan } from '../shared/scan.ts';
+import { HOME_LIMIT, PHOTO_FILE, PHOTO_LIMIT, type HomeScan, type Scan } from '../shared/scan.ts';
 
 const MB = 1_000_000;
-/** Größte angenommene Datei der iPhone-App. Üblich sind 10 bis 40 MB. */
-export const SCAN_LIMIT = 300 * MB;
+/** Größte angenommene Datei der iPhone-App. Üblich sind 5 bis 20 MB je Raum. */
+export const SCAN_LIMIT = 600 * MB;
+/** Höchstzahl der Fotos einer Datei, auch wenn sie viele Räume enthält. */
+const FILE_PHOTOS = 3000;
 
 const HINT = 'Gebraucht wird die Datei mit der Endung .raumscan aus der iPhone-App.';
 const invalid = (message: string) => new CommandError('invalid_scan', message, HINT);
@@ -32,29 +34,46 @@ export class Photos {
     await fs.rm(this.fresh, { recursive: true, force: true });
   }
 
-  /** Liest eine Datei der iPhone-App, legt ihre Fotos ab und liefert die Argumente für import_scan. */
-  async read(bytes: Uint8Array): Promise<Scan> {
+  /** Liest eine Datei der iPhone-App, legt ihre Fotos ab und liefert die Argumente für import_scan oder import_home. */
+  async read(bytes: Uint8Array): Promise<Scan | HomeScan> {
     if (bytes.length > SCAN_LIMIT) throw invalid(`Die Datei ist größer als ${SCAN_LIMIT / MB} MB.`);
     // Frühere Versionen der App gaben nur die Maße als JSON aus.
     if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return parse(bytes);
     let files: Record<string, Uint8Array>, total = 0, count = 0;
     try {
       files = unzipSync(bytes, { filter: (f) => {
-        if (!/^(scan\.json|fotos\.json|fotos\/[\w-]+\.jpg)$/.test(f.name)) return false;
+        if (!/^((scan|wohnung|fotos)\.json|fotos\/[\w-]+\.jpg)$/.test(f.name)) return false;
         // Unkomprimierte Einträge packt fflate nach size aus, komprimierte nach originalSize.
         if (f.compression === 0 && f.size !== f.originalSize) throw new Error('Größe falsch');
         total += f.originalSize;
-        if (total > SCAN_LIMIT || ++count > PHOTO_LIMIT + 2) throw new Error('zu groß');
+        if (total > SCAN_LIMIT || ++count > FILE_PHOTOS + 3) throw new Error('zu groß');
         return true;
       } });
     } catch { throw invalid('Die Datei ist beschädigt oder unvollständig.'); }
+    const lists = files['fotos.json'] ? json(files['fotos.json']) as { photos?: unknown; rooms?: { photos?: unknown }[] } | null : {};
+    if (files['wohnung.json']) {
+      const home = json(files['wohnung.json']) as HomeScan | null;
+      if (home?.format !== 'raumplaner-wohnung' || !Array.isArray(home.rooms) || !home.rooms.length || home.rooms.some((r) => (r?.scan as { format?: string } | undefined)?.format !== 'raumplaner-scan')) throw invalid('Die Datei enthält keine lesbare Wohnung.');
+      if (home.rooms.length > HOME_LIMIT) throw invalid(`Die Datei enthält mehr als ${HOME_LIMIT} Räume.`);
+      if (lists === null || (lists.rooms !== undefined && (!Array.isArray(lists.rooms) || lists.rooms.length !== home.rooms.length))) throw invalid('Die Liste der Fotos ist unlesbar.');
+      // Erst alles prüfen, dann ablegen: Eine fehlerhafte Datei hinterlässt keine Fotos.
+      const found: Found[][] = [];
+      for (let i = 0; i < home.rooms.length; i++) found.push(await this.check(files, lists.rooms ? lists.rooms[i]?.photos : []));
+      await this.add(found.flat());
+      return { ...home, rooms: home.rooms.map((r, i) => ({ ...r, scan: withPhotos(r.scan, found[i]) })) };
+    }
     if (!files['scan.json']) throw invalid('Die Datei enthält keinen Raumscan.');
-    const scan = parse(files['scan.json']), list = files['fotos.json'] ? (json(files['fotos.json']) as { photos?: unknown } | null)?.photos : [];
+    const scan = parse(files['scan.json']), found = await this.check(files, files['fotos.json'] ? lists?.photos : []);
+    await this.add(found);
+    return withPhotos(scan, found);
+  }
+
+  /** Prüft die Fotos eines Raums und benennt sie nach ihrem Inhalt. */
+  private async check(files: Record<string, Uint8Array>, list: unknown): Promise<Found[]> {
     if (!Array.isArray(list)) throw invalid('Die Liste der Fotos ist unlesbar.');
-    if (!list.length) return scan;
-    if (list.length > PHOTO_LIMIT) throw invalid(`Die Datei enthält mehr als ${PHOTO_LIMIT} Fotos.`);
+    if (list.length > PHOTO_LIMIT) throw invalid(`Die Datei enthält mehr als ${PHOTO_LIMIT} Fotos eines Raums.`);
     if (new Set(list.map((p) => p?.file)).size < list.length) throw invalid('Ein Foto steht doppelt in der Liste.');
-    const photos: { file: string; data: Uint8Array }[] = [];
+    const photos: Found[] = [];
     // Nacheinander, damit viele Fotos den Rechner nicht auslasten.
     for (const p of list as { file: string }[]) {
       const data = files[`fotos/${p?.file}`];
@@ -62,9 +81,14 @@ export class Photos {
       if ((await sharp(data).metadata().catch(() => null))?.format !== 'jpeg') throw invalid(`Das Foto "${p.file}" ist beschädigt.`);
       photos.push({ ...p, file: `${crypto.createHash('sha256').update(data).digest('hex').slice(0, 24)}.jpg`, data });
     }
+    return photos;
+  }
+
+  /** Legt neue Fotos ab, bis ein Projekt auf sie verweist. */
+  private async add(photos: Found[]) {
+    if (!photos.length) return;
     await fs.mkdir(this.fresh, { recursive: true });
     for (const { file, data } of photos) if (!(await this.find(file))) await fs.writeFile(path.join(this.fresh, file), data);
-    return { ...scan, photos: photos.map(({ data: _data, ...p }) => p) as Scan['photos'] };
   }
 
   /** Pfad eines Fotos, null, wenn es fehlt. */
@@ -90,6 +114,9 @@ export class Photos {
     return size ? sharp(full).resize(size, size, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer() : fs.readFile(full);
   }
 }
+
+interface Found { file: string; data: Uint8Array }
+const withPhotos = (scan: Scan, found: Found[]): Scan => (found.length ? { ...scan, photos: found.map(({ data: _data, ...p }) => p) as Scan['photos'] } : scan);
 
 /** Farbe außerhalb des Fotos. */
 const EMPTY = 128;

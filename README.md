@@ -102,12 +102,23 @@ Farben bleiben eine Schätzung, weil das Licht im Raum sie verfälscht.
 
 ## Räume mit dem iPhone scannen
 
-Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, macht dabei Fotos der Oberflächen, rechnet nachgemessene Lasermaße ein und gibt alles in einer Datei `*.raumscan` aus. Ältere Dateien `*.raumscan.json` funktionieren weiterhin.
+Die App [Raumscan](ios/README.md) erfasst einen Raum oder eine ganze Wohnung mit dem LiDAR eines iPhone Pro, macht dabei Fotos der Oberflächen, rechnet nachgemessene Lasermaße ein und gibt alles in einer Datei `*.raumscan` aus. Ältere Dateien `*.raumscan.json` funktionieren weiterhin.
 
-- **Neues Projekt aus Scan …** im Projektmenü legt ein Projekt mit dem gescannten Raum an.
-- **Scan importieren** in der Raumliste ergänzt den Raum mit Türen und Fenstern im geöffneten Projekt.
+- **Neues Projekt aus Scan …** im Projektmenü legt ein Projekt mit den gescannten Räumen an.
+- **Scan importieren** in der Raumliste ergänzt sie mit Türen und Fenstern im geöffneten Projekt.
 
-Agenten lesen die Datei mit `read_scan` und geben das Ergebnis an `create_project` oder `import_scan`.
+Agenten lesen die Datei mit `read_scan` und geben das Ergebnis an `create_project` oder `import_scan`. Eine Wohnung übernehmen `create_project` oder `import_home` direkt aus der Datei.
+
+### Mehrere Räume
+
+Werden mehrere Räume in einem Durchgang gescannt, enthält die Datei auch ihre Lage zueinander. Der Raumplaner setzt sie so zusammen:
+
+- Alle Räume stehen gerade zueinander. Schräg bleibt nur, wer um mehr als 4° abweicht.
+- Zwischenwände bekommen die gescannte Dicke, geschätzt auf etwa 3 cm genau und mindestens 6 cm. Liegen zwei Räume näher beieinander, rücken sie auseinander, und ein Hinweis nennt sie.
+- Eine Tür zwischen zwei Räumen entsteht nur einmal, auch wenn sie in beiden Räumen gescannt ist.
+- Räume auf verschiedenen Etagen stehen getrennt nebeneinander, ebenso Räume, die sich im Scan überschneiden.
+
+Räume aus einzelnen Scans kennen ihre Lage nicht. Sie stehen nach dem Import rechts neben den vorhandenen, ein Agent schiebt sie mit `update_room` an ihren Platz. Umgekehrt lässt sich mit **Durch Scan ersetzen** auch ein einzelner Raum aus einer Wohnungsdatei auswählen.
 
 Steht der Raum schon im Projekt, wähle ihn aus und klicke auf **Durch Scan ersetzen**. Der Scan dreht sich selbst passend, die Vorschau zeigt den bisherigen Umriss gestrichelt und alle Maße im Vergleich. Liegt er falsch herum, hilft **Um 90° drehen**. Wände zu Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Oberflächen, Möbel, Markierungen und Türen der Nachbarräume bleiben erhalten, ebenso Öffnungen, die der Scan nicht erkannt hat. **Rückgängig** nimmt alles in einem Schritt zurück. Agenten nutzen `replace_with_scan`.
 
@@ -115,7 +126,7 @@ Materialien und Farben erkennt der Import nicht, ein neuer Raum steht zunächst 
 
 Halbhohe Vorsprünge wie eine Vorwand mit Spülkasten findet die App in der Punktwolke des LiDAR. Im Raumplaner stehen sie als Möbel **Vorwand** mit einstellbarer Breite, Tiefe, Höhe und Farbe. Wird derselbe Raum später noch einmal ersetzt, bekommt die vorhandene Vorwand die neuen Maße.
 
-Die Dicke einer Zwischenwand misst der Scan nicht, sie bleibt wie im Projekt.
+Die Dicke einer Zwischenwand misst der Scan eines einzelnen Raums nicht, sie bleibt wie im Projekt.
 
 ## Möbelkatalog
 

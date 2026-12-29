@@ -172,7 +172,7 @@ struct RoomDetail: View {
     private var shareLink: some View {
         // Mit Fotos sind es einige Megabyte, deshalb entsteht die Datei erst beim Teilen.
         let record = record, store = store
-        let file = SharedFile(name: "\(ScanFile(record).fileName).\(ScanPackage.fileExtension)", content: .package { try ScanPackage.data(record) { try Data(contentsOf: store.file(of: $0, in: record)) } })
+        let file = SharedFile(name: "\(ScanFile(record).fileName).\(ScanPackage.fileExtension)", content: .package { try ScanPackage.write(record, to: $0) { try Data(contentsOf: store.file(of: $0, in: record)) } })
         return ShareLink("An den Raumplaner", item: file, preview: SharePreview(record.name))
     }
 
@@ -188,18 +188,12 @@ struct RoomDetail: View {
         uncertainty <= AdjustedPlan.goal ? "\(meters(value, digits: 3)), Scan \(meters(scan))" : "\(meters(value)), etwa ±\(Int((uncertainty * 100).rounded(.up))) cm"
     }
 
-    /// Wertet die Punktwolke einmal je Raum aus, auch bei Räumen aus früheren Versionen der App.
     private func evaluateCloud() async {
-        let raw = record.raw, needsProjections = record.projections == nil, needsSurvey = record.survey == nil
-        guard needsProjections || needsSurvey, !searching, let url = store.cloud(of: record)?.url else { return }
+        guard !searching, let evaluate = store.evaluation(of: record) else { return }
         searching = true
-        let (found, survey) = await Task.detached(priority: .userInitiated) { () -> ([Projection], Survey?) in
-            guard let data = try? Data(contentsOf: url), let points = PointCloud.read(ply: data) else { return ([], nil) }
-            return (needsProjections ? (try? Projection.find(in: points, scan: raw)) ?? [] : [],
-                    needsSurvey ? try? Survey(points: points, raw: raw, aligned: PointCloud.isAligned(ply: data)) : nil)
-        }.value
-        if needsProjections { record.projections = found }
-        if needsSurvey { record.survey = survey }
+        let found = await evaluate()
+        if let projections = found.projections { record.projections = projections }
+        if let survey = found.survey { record.survey = survey }
         searching = false
     }
 
@@ -265,7 +259,7 @@ private struct MeasureRow: View {
 
 /// Datei, die beim Teilen ihren Namen behält.
 struct SharedFile: Transferable {
-    enum Content { case data(Data), file(URL), package(() throws -> Data) }
+    enum Content { case data(Data), file(URL), package((URL) throws -> Void) }
     let name: String, content: Content
 
     private static let folder = URL.temporaryDirectory.appending(path: "teilen")
@@ -283,7 +277,7 @@ struct SharedFile: Transferable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         switch content {
         case let .data(data): try data.write(to: url)
-        case let .package(build): try build().write(to: url)
+        case let .package(build): try build(url)
         // Auf APFS belegt die Kopie keinen zusätzlichen Speicher.
         case let .file(source): try FileManager.default.copyItem(at: source, to: url)
         }

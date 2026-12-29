@@ -9,7 +9,7 @@ import type { CatalogItem } from '../api.ts';
 import { Section, Select } from './fields.tsx';
 
 /** Ein Scan, der gerade auf einen Raum gelegt, aber noch nicht übernommen ist. */
-export interface ScanDraft { project: string; room: string; scan: Scan; turn: number; openings: 'scan' | 'keep' }
+export interface ScanDraft { project: string; room: string; /** Alle Räume der Datei, scan ist der gewählte. */ scans: Scan[]; scan: Scan; turn: number; openings: 'scan' | 'keep' }
 
 export const scanCall = ({ room, scan, turn, openings }: ScanDraft) => ({ command: 'replace_with_scan', args: { room, scan, turn, openings } });
 
@@ -49,6 +49,11 @@ export function ScanPanel({ project, draft, preview, onChange, onApply, onCancel
   return (
     <>
       <header><h2>Durch Scan ersetzen</h2><p>{old.name}</p></header>
+      {draft.scans.length > 1 && (
+        <Section title="Raum aus der Datei">
+          <Select label="Raum" value={String(draft.scans.indexOf(draft.scan))} options={draft.scans.map((s, i): [string, string] => [String(i), s.name])} onChange={(v) => onChange({ ...draft, scan: draft.scans[Number(v)], turn: 0 })} />
+        </Section>
+      )}
       <Section title="Lage">
         {preview.error ? <><p role="alert" className="scan-error">{preview.error}</p><p>Gestrichelt ist der Scan in dieser Lage. Drehe ihn weiter.</p></> : <p>Gestrichelt ist der bisherige Umriss. Liegt der Scan falsch herum, drehe ihn.</p>}
         <button onClick={() => onChange({ ...draft, turn: (draft.turn + 1) % 4 })}>Um 90° drehen</button>

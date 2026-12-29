@@ -5,7 +5,7 @@ import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION,
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import { tilesOf } from './tiles.ts';
-import { fitScan, validCamera, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
+import { fitScan, HOME_LIMIT, layoutHome, validCamera, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type HomeScan, type Scan } from './scan.ts';
 import {
   add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
@@ -133,6 +133,19 @@ const scanFile = z.strictObject({
     .max(PHOTO_LIMIT)
     .optional()
     .describe('Fotos der Oberflächen mit Lage der Kamera. Unverändert aus read_scan übernehmen.'),
+});
+
+/** Inhalt einer Datei der iPhone-App mit mehreren Räumen. */
+const homeFile = z.strictObject({
+  format: z.literal('raumplaner-wohnung'),
+  version: z.literal(1),
+  name: z.string().min(1).max(80),
+  rooms: z.array(z.strictObject({
+    at: z.tuple([z.number().min(-1000).max(1000), z.number().min(-1000).max(1000)]).describe('Verschiebung der Ecken im gemeinsamen Grundriss, nach dem Drehen.'),
+    angle: z.number().min(-7).max(7).describe('Drehung der Ecken in Bogenmaß.'),
+    floor: z.number().min(-1000).max(1000).describe('Höhe des Fußbodens.'),
+    scan: scanFile,
+  })).min(1).max(HOME_LIMIT),
 });
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
@@ -391,6 +404,8 @@ function step(ctx: Ctx, name: string, args: object) {
   c.run(ctx, parseArgs(c.input, args, name));
 }
 
+const PHOTO_NOTE = 'wie die Oberflächen aussehen. Bis sie übernommen sind, steht alles neutral da: Ablauf in get_guide unter "Oberflächen aus Fotos übernehmen".';
+
 /** Prüft, was das Schema nicht ausdrücken kann. */
 function checkScan(s: Scan) {
   const n = s.corners.length, again = 'Datei in der iPhone-App neu teilen.';
@@ -419,13 +434,48 @@ function placeProjections(ctx: Ctx, room: Room, s: Scan, walls: string[]) {
   }
 }
 
+/** Legt einen gescannten Raum ohne Öffnungen an. points: Ecken an ihrem Platz, sonst steht er rechts neben den vorhandenen. */
+function addScannedRoom(ctx: Ctx, s: Scan, points?: Vec2[]): Room {
+  const { rooms } = ctx.project, at = points ? undefined : rooms.length ? [round(bounds(rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
+  // Heller Estrich statt der sonst üblichen Eiche, damit niemand das Vorgegebene für erkannt hält.
+  step(ctx, 'create_room', { name: s.name, points: points ?? s.corners, height: s.height, ...(at ? { at } : {}), floor: { material: 'concrete' } });
+  return rooms.at(-1)!;
+}
+
+/**
+ * Baut die Öffnungen aller Räume einer Wohnung ein. Eine Tür zwischen zwei Räumen steht in beiden Scans, gehört aber nur einmal ins Projekt.
+ * Liefert je Raum die IDs in der Reihenfolge des Scans.
+ */
+function placeHomeOpenings(ctx: Ctx, rooms: Room[], scans: Scan[]): (string | undefined)[][] {
+  const ids: (string | undefined)[][] = scans.map((s) => s.openings.map(() => undefined));
+  // Türen zuerst: Steht sie beim Scannen offen, sieht der andere Raum dort nur einen Durchgang.
+  const rank = { door: 0, window: 1, passage: 2 };
+  const all = scans.flatMap((s, r) => s.openings.map((o, k) => ({ r, k, o }))).sort((a, b) => rank[a.o.type] - rank[b.o.type]);
+  for (const { r, k, o } of all) {
+    const room = rooms[r], index = o.wall - 1, end = o.offset + o.width;
+    const share = (h: { from: number; to: number }) => Math.min(end, h.to) - Math.max(o.offset, h.from);
+    const hit = wallHoles(ctx.project, room, index).filter((h) => share(h) > EPS && o.sill < h.top - EPS && h.bottom < o.sill + o.height - EPS).sort((a, b) => share(b) - share(a))[0];
+    if (hit) {
+      ids[r][k] = hit.opening.id;
+      if (share(hit) < 0.5 * Math.min(o.width, hit.to - hit.from)) ctx.notes.push(`Eine Öffnung in "${room.walls[index].id}" überschneidet sich mit "${hit.opening.id}" und entfällt. Bitte prüfen.`);
+      continue;
+    }
+    const { wall: _wall, ...size } = o;
+    step(ctx, 'add_opening', { ...size, wall: room.walls[index].id });
+    ids[r][k] = room.openings.at(-1)!.id;
+  }
+  // Die Reihenfolge wie im Scan, nicht nach Art.
+  rooms.forEach((room, r) => room.openings.sort((a, b) => ids[r].indexOf(a.id) - ids[r].indexOf(b.id)));
+  return ids;
+}
+
 /** Ordnet die Fotos den Flächen des Raums zu. walls, openings und points in der Reihenfolge des Scans. */
 function placePhotos(ctx: Ctx, room: Room, s: Scan, points: Vec2[], walls: string[], openings: (string | undefined)[]) {
   if (!s.photos?.length) return;
   const place = placeCamera(s.corners, points);
   const name = (x: string) => (x.startsWith('wall') ? walls[Number(x.slice(4)) - 1] : x.startsWith('opening') ? openings[Number(x.slice(7)) - 1] : x);
   room.photos = s.photos.map(({ file, surfaces, camera }) => ({ file, surfaces: surfaces.map(name).filter((x) => x !== undefined), ...(camera ? { camera: place(camera) } : {}) }));
-  ctx.notes.push(`${room.photos.length === 1 ? 'Ein Foto zeigt' : `${room.photos.length} Fotos zeigen`}, wie die Oberflächen aussehen. Bis sie übernommen sind, steht der Raum neutral da: Ablauf in get_guide unter "Oberflächen aus Fotos übernehmen".`);
+  ctx.notes.push(`${room.photos.length === 1 ? 'Ein Foto zeigt' : `${room.photos.length} Fotos zeigen`}, ${PHOTO_NOTE}`);
 }
 
 function scanNotes(s: Scan, walls: string[]): string[] {
@@ -568,14 +618,39 @@ export const COMMANDS: Command[] = [
     input: scanFile,
     run(ctx, a) {
       checkScan(a);
-      const at = ctx.project.rooms.length ? [round(bounds(ctx.project.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
-      // Heller Estrich statt der sonst üblichen Eiche, damit niemand das Vorgegebene für erkannt hält.
-      step(ctx, 'create_room', { name: a.name, points: a.corners, height: a.height, at, floor: { material: 'concrete' } });
-      const room = ctx.project.rooms.at(-1)!;
+      const room = addScannedRoom(ctx, a);
       const walls = room.walls.map((w) => w.id), openings = a.openings.map(({ wall, ...o }) => { step(ctx, 'add_opening', { ...o, wall: walls[wall - 1] }); return room.openings.at(-1)!.id; });
       placeProjections(ctx, room, a, walls);
       placePhotos(ctx, room, a, room.points, walls, openings);
       ctx.notes.push(...scanNotes(a, walls));
+    },
+  }),
+
+  define({
+    name: 'import_home',
+    title: 'Wohnungsscan übernehmen',
+    description:
+      'Legt alle Räume einer Wohnung an, die mit der iPhone-App "Raumscan" in einem Durchgang gescannt ist. Sie stehen gleich richtig zueinander: gerade gerichtet, mit Zwischenwänden in der gescannten Dicke. Türen, die zwei Räume zeigen, entstehen nur einmal. Vorhandene Räume bleiben unverändert, die Wohnung steht rechts daneben. ' +
+      'Danach mit get_floorplan prüfen und notes beachten. Einen einzelnen Raum der Datei übernimmt replace_with_scan.',
+    input: z.strictObject({ scan: homeFile.describe('Inhalt der Datei.') }),
+    run(ctx, { scan: home }) {
+      const scans: Scan[] = home.rooms.map((r) => r.scan);
+      scans.forEach(checkScan);
+      const { points, notes } = layoutHome(home as HomeScan), before = ctx.project.rooms, right = before.length ? round(bounds(before.flatMap((r) => r.points)).maxX + 1) : 0;
+      const rooms = scans.map((s, i) => addScannedRoom(ctx, s, points[i].map(([x, y]) => [x + right, y] as Vec2)));
+      const ids = placeHomeOpenings(ctx, rooms, scans);
+      rooms.forEach((room, i) => {
+        const walls = room.walls.map((w) => w.id);
+        placeProjections(ctx, room, scans[i], walls);
+        placePhotos(ctx, room, scans[i], room.points, walls, ids[i]);
+      });
+      // Bei vielen Räumen zählt das Ganze, nicht jede einzelne Wand.
+      const photos = scans.reduce((n, s) => n + (s.photos?.length ?? 0), 0), open = scans.reduce((n, s) => n + s.walls.filter((w) => w.measured === undefined).length, 0), total = scans.reduce((n, s) => n + s.walls.length, 0);
+      const kept = ctx.notes.filter((n) => !n.includes(PHOTO_NOTE));
+      ctx.notes.splice(0, ctx.notes.length, ...notes, ...kept,
+        ...(rooms.length > 1 ? ['Die Zwischenwände haben die Dicke aus dem Scan, geschätzt auf etwa 3 cm genau.'] : []),
+        ...(open ? [`Nicht mit dem Laser nachgemessen: ${open} von ${total} Wänden.`] : []),
+        ...(photos ? [`${photos === 1 ? 'Ein Foto zeigt' : `${photos} Fotos zeigen`}, ${PHOTO_NOTE}`] : []));
     },
   }),
 

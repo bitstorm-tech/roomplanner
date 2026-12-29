@@ -30,6 +30,9 @@ struct ScanRecord: Codable, Equatable, Identifiable {
     /// Der genaueste Grundriss ohne Lasermaße.
     var measured: ScannedPlan { survey?.plan ?? plan }
     var adjusted: AdjustedPlan { AdjustedPlan(measured, measurements) }
+
+    /// Ecken in den Koordinaten des Scans, in denen auch Fotos und Punktwolke liegen, so genau wie bekannt.
+    var scanCorners: [Vec] { get throws { try survey?.corners ?? raw.corners } }
 }
 
 /// Dateiformat für die Befehle import_scan und replace_with_scan im Raumplaner.
@@ -70,16 +73,20 @@ struct ScanFile: Codable, Equatable {
     }
 
     /// Name ohne Zeichen, die Dateisysteme nicht mögen, und ohne Endung.
-    var fileName: String {
+    var fileName: String { Self.fileName(name) }
+
+    static func fileName(_ name: String) -> String {
         name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|")).joined(separator: "-") 
     }
 }
 
 /// Datei für den Raumplaner: ein ZIP mit scan.json, fotos.json und den Bildern im Ordner fotos.
+/// Eine Wohnung enthält statt scan.json alle Räume in wohnung.json, und fotos.json nennt die Fotos je Raum.
 struct ScanPackage {
     static let fileExtension = "raumscan"
 
     private struct Photos: Codable { var photos: [Photo] }
+    private struct HomePhotos: Codable { var rooms: [Photos] }
     private struct Photo: Codable {
         var file: String
         var surfaces: [PhotoSurface]
@@ -88,19 +95,38 @@ struct ScanPackage {
     }
 
     /// image liefert die JPEG-Datei zu einem Foto.
-    static func data(_ record: ScanRecord, image: (ScanPhoto) throws -> Data) throws -> Data {
-        var zip = ZipFile(), list: [Photo] = []
-        zip.add("scan.json", try ScanFile(record).data)
-        let move = PlanMove(try record.raw.corners, onto: record.adjusted.corners), floor = try record.raw.floor
+    static func write(_ record: ScanRecord, to url: URL, image: (ScanPhoto) throws -> Data) throws {
+        var zip = try ZipFile(url)
+        try zip.add("scan.json", try ScanFile(record).data)
+        try zip.add("fotos.json", try encode(try add(record, prefix: "", to: &zip, image: image)))
+        try zip.close()
+    }
+
+    /// records in der Reihenfolge von home.places.
+    static func write(_ home: Home, _ records: [ScanRecord], to url: URL, image: (ScanPhoto, ScanRecord) throws -> Data) throws {
+        var zip = try ZipFile(url), photos: [Photos] = []
+        try zip.add("wohnung.json", try encode(try HomeFile(home, records)))
+        for (i, record) in records.enumerated() { photos.append(try add(record, prefix: "\(i + 1)-", to: &zip) { try image($0, record) }) }
+        try zip.add("fotos.json", try encode(HomePhotos(rooms: photos)))
+        try zip.close()
+    }
+
+    private static func add(_ record: ScanRecord, prefix: String, to zip: inout ZipFile, image: (ScanPhoto) throws -> Data) throws -> Photos {
+        let move = PlanMove(try record.scanCorners, onto: record.adjusted.corners), floor = try record.raw.floor
+        var list: [Photo] = []
         for (i, photo) in (record.photos ?? []).enumerated() {
-            let file = String(format: "%03d.jpg", i + 1)
-            zip.add("fotos/\(file)", try image(photo))
+            let file = prefix + String(format: "%03d.jpg", i + 1)
+            // Jedes Bild gleich wieder freigeben.
+            try autoreleasepool { try zip.add("fotos/\(file)", try image(photo)) }
             list.append(Photo(file: file, surfaces: photo.surfaces, camera: photo.camera.map { move.apply($0, floor: floor).rounded }))
         }
+        return Photos(photos: list)
+    }
+
+    private static func encode(_ value: some Encodable) throws -> Data {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
-        zip.add("fotos.json", try e.encode(Photos(photos: list)))
-        return zip.data
+        return try e.encode(value)
     }
 }
 

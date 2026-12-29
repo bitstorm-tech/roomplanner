@@ -6,26 +6,33 @@ import UIKit
 @Observable
 final class RoomStore {
     private(set) var records: [ScanRecord] = []
+    private(set) var homes: [Home] = []
     var error: String?
 
-    private let folder = URL.documentsDirectory.appending(path: "raeume")
+    private let folder = URL.documentsDirectory.appending(path: "raeume"), homeFolder = URL.documentsDirectory.appending(path: "wohnungen")
 
     init() {
         SharedFile.clear()
         PhotoRecorder.clear()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        records = files.filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(ScanRecord.self, from: Data(contentsOf: $0)) }.sorted { $0.date > $1.date }
+        try? FileManager.default.createDirectory(at: homeFolder, withIntermediateDirectories: true)
+        func read<T: Decodable>(_ type: T.Type, _ folder: URL) -> [T] {
+            ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(type, from: Data(contentsOf: $0)) }
+        }
+        records = read(ScanRecord.self, folder).sorted { $0.date > $1.date }
+        homes = read(Home.self, homeFolder).sorted { $0.date > $1.date }
     }
 
     func add(_ raw: RawScan, cloud: CloudFile?, photos: [PhotoRecorder.Taken] = [], name: String? = nil) throws -> ScanRecord {
-        var record = try ScanRecord(name: name ?? "Raum \(records.count + 1)", raw: raw)
+        var record = try ScanRecord(name: name ?? nextName, raw: raw)
         record.photos = move(photos, to: record)
         records.insert(record, at: 0)
         save(record)
         if let cloud { save(cloud, of: record) }
         return record
     }
+
+    var nextName: String { "Raum \(records.count + 1)" }
 
     func update(_ record: ScanRecord) {
         guard let i = records.firstIndex(where: { $0.id == record.id }), records[i] != record else { return }
@@ -39,10 +46,68 @@ final class RoomStore {
             if FileManager.default.fileExists(atPath: photoFolder(record).path) { try FileManager.default.removeItem(at: photoFolder(record)) }
             try FileManager.default.removeItem(at: file(record))
             records.removeAll { $0.id == record.id }
+            leaveHome(record)
             return true
         } catch {
             self.error = "„\(record.name)“ ließ sich nicht löschen: \(error.localizedDescription)"
             return false
+        }
+    }
+
+    // MARK: Wohnungen
+
+    /// Räume ohne Wohnung.
+    var singles: [ScanRecord] { let taken = Set(homes.flatMap(\.places).map(\.room)); return records.filter { !taken.contains($0.id) } }
+
+    /// Räume einer Wohnung in der Reihenfolge der Aufnahme.
+    func rooms(of home: Home) -> [ScanRecord] { home.places.compactMap { p in records.first { $0.id == p.room } } }
+
+    var nextHomeName: String { homes.isEmpty ? "Wohnung" : "Wohnung \(homes.count + 1)" }
+
+    /// Legt die Wohnung an oder speichert ihren neuen Stand.
+    func save(_ home: Home) {
+        if let i = homes.firstIndex(where: { $0.id == home.id }) {
+            guard homes[i] != home else { return }
+            homes[i] = home
+        } else { homes.insert(home, at: 0) }
+        do { try JSONEncoder().encode(home).write(to: file(home), options: .atomic) }
+        catch { self.error = "„\(home.name)“ ließ sich nicht speichern: \(error.localizedDescription)" }
+    }
+
+    /// Löscht eine Wohnung mit allen Räumen.
+    func delete(_ home: Home) -> Bool {
+        // Beim vorletzten Raum löst sich die Wohnung von selbst auf.
+        for record in rooms(of: home) { guard delete(record) else { return false } }
+        remove(home)
+        return true
+    }
+
+    private func leaveHome(_ record: ScanRecord) {
+        guard var home = homes.first(where: { $0.places.contains { $0.room == record.id } }) else { return }
+        home.places.removeAll { $0.room == record.id }
+        // Ein einzelner Raum ist keine Wohnung.
+        if home.places.count < 2 { remove(home) } else { save(home) }
+    }
+
+    private func remove(_ home: Home) {
+        try? FileManager.default.removeItem(at: file(home))
+        homes.removeAll { $0.id == home.id }
+    }
+
+    private func file(_ home: Home) -> URL { homeFolder.appending(path: "\(home.id.uuidString).json") }
+
+    // MARK: Auswertung
+
+    /// Wertet die Punktwolke einmal je Raum aus, auch bei Räumen aus früheren Versionen der App. nil, wenn nichts zu tun ist.
+    func evaluation(of record: ScanRecord) -> (() async -> (projections: [Projection]?, survey: Survey?))? {
+        let raw = record.raw, needsProjections = record.projections == nil, needsSurvey = record.survey == nil
+        guard needsProjections || needsSurvey, let url = cloud(of: record)?.url else { return nil }
+        return {
+            await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: url), let points = PointCloud.read(ply: data) else { return (needsProjections ? [] : nil, nil) }
+                return (needsProjections ? (try? Projection.find(in: points, scan: raw)) ?? [] : nil,
+                        needsSurvey ? try? Survey(points: points, raw: raw, aligned: PointCloud.isAligned(ply: data)) : nil)
+            }.value
         }
     }
 

@@ -1,6 +1,6 @@
 # Raumscan
 
-iPhone-App, die einen Raum mit dem LiDAR scannt, Fotos der Oberflächen macht, die Lasermaße dazunimmt und alles in einer Datei an den Raumplaner gibt.
+iPhone-App, die einen Raum oder eine ganze Wohnung mit dem LiDAR scannt, Fotos der Oberflächen macht, die Lasermaße dazunimmt und alles in einer Datei an den Raumplaner gibt.
 
 Der Scan liefert die Form des Raums und die Lage von Türen und Fenstern. Er allein ist auf ein bis einige Zentimeter genau. Verlässliche Maße auf 1 cm kommen deshalb von einem Laser-Entfernungsmesser.
 
@@ -18,13 +18,22 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 
 ## Benutzen
 
-1. **Raum scannen**: langsam einmal an allen Wänden entlanggehen, jede Ecke bis zum Boden und zur Decke erfassen. Licht an, Türen zu, Spiegel möglichst abhängen.
+1. **Räume scannen**: langsam einmal an allen Wänden entlanggehen, jede Ecke bis zum Boden und zur Decke erfassen. Licht an, Türen zu, Spiegel möglichst abhängen.
 2. Die blaue Wand mit dem Laser nachmessen und den Wert eintragen, **Weiter** springt zur nächsten. Grüne Wände sind auf 1 cm bestimmt, orange noch nicht. In einem rechteckigen Raum reichen zwei Wände.
 3. Zur Kontrolle die gestrichelte Diagonale messen. Sie zeigt, ob die Ecken wirklich rechtwinklig sind.
 4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
 5. Oben auf **Teilen** tippen, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken, für ein neues Projekt im Projektmenü auf **Neues Projekt aus Scan …**. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
 
 Eine schräge Decke meldet die App als Hinweis, im Raumplaner wird sie von Hand ergänzt. Gebogene Wände werden gerade.
+
+### Mehrere Räume
+
+1. Nach dem ersten Raum einen Namen eintragen und auf **Nächster Raum** tippen. Der fertige Raum ist damit gespeichert.
+2. Mit dem iPhone in der Hand durch die offene Tür in den nächsten Raum gehen und dort weiterscannen. Die Kamera dabei nicht verdecken und die App nicht verlassen, sonst verliert das iPhone seine Lage.
+3. Beim Scannen auch einmal durch die offene Tür in den vorigen Raum schwenken. Daran richtet die App beide Räume aufeinander aus.
+4. Nach dem letzten Raum auf **Fertig** tippen. Die Räume stehen nun als Wohnung mit gemeinsamem Grundriss in der Liste, **Teilen** schickt alle zusammen in einer Datei.
+
+Lasermaße gehören weiterhin in jeden einzelnen Raum. Hat das iPhone zwischendurch seine Lage verloren, sagt die App das. Der Raum danach steht dann für sich oder beginnt eine neue Wohnung. Zu einer fertigen Wohnung lassen sich später keine Räume hinzufügen. Beim Löschen einer Wohnung verschwinden alle ihre Räume.
 
 ### Raum löschen
 
@@ -64,7 +73,9 @@ Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt
 - `Survey` legt durch die Messpunkte jeder Wand eine Gerade, bestimmt daraus Ecken und Raumhöhe und schätzt je Wand die Unsicherheit. Wo Punkte fehlen, gilt RoomPlan.
 - `Projection` sucht Vorsprünge: waagerechte Flächen, die an eine Wand anschließen und unter deren Vorderkante eine senkrechte Fläche steht. Der Scan verschiebt sich unterwegs um 1 bis 3 cm gegen sich selbst, deshalb zählt der Abstand zu Wand und Boden direkt daneben.
 - `PhotoPool` entscheidet während des Scans, welche Kamerabilder sich lohnen. `SurfaceGrid` prüft danach, welche Teile jeder Fläche ein Bild zeigt, wählt die besten aus und meldet Lücken.
-- `ScanFile` enthält die Maße für die Befehle `import_scan`, `replace_with_scan` und `create_project`. `ScanPackage` packt sie mit den Fotos (`fotos/`) und deren Kamerapositionen (`fotos.json`) in eine Datei `*.raumscan`, technisch ein ZIP.
+- `Home` legt mehrere Räume einer Aufnahme aneinander: `Alignment` vergleicht dafür ganze Räume statt Abschnitte, gemeinsam gesehen sind Boden, Decke und Wände durch offene Türen. `TrackingWatch` merkt, wenn das iPhone zwischendurch seine Lage verliert.
+- `DriftCorrection` rückt die Kameras der Fotos genauso zurecht wie die Messpunkte aus demselben Augenblick.
+- `ScanFile` enthält die Maße für die Befehle `import_scan`, `replace_with_scan` und `create_project`. `ScanPackage` packt sie mit den Fotos (`fotos/`) und deren Kamerapositionen (`fotos.json`) in eine Datei `*.raumscan`, technisch ein ZIP. `HomeFile` ergänzt für `import_home` die Lage der Räume.
 
 ```bash
 swift test --package-path ios/Kern
@@ -82,7 +93,7 @@ Ausrichtung und Unsicherheit sind an simulierten Räumen geprüft, in denen sich
 VERGLEICH=40 swift test --package-path ios/Kern -c release -Xswiftc -enable-testing --filter testManyRooms
 ```
 
-Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. `tests/beispiel.raumscan` enthält denselben Raum mit zwei kleinen Testbildern. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:
+Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. `tests/beispiel.raumscan` enthält denselben Raum mit zwei kleinen Testbildern, `tests/wohnung.raumscan` eine Wohnung mit drei Räumen. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:
 
 ```bash
 BEISPIEL_SCHREIBEN=1 swift test --package-path ios/Kern

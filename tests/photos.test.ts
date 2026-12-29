@@ -12,7 +12,7 @@ import { execute, parseArgs, type CommandError } from '../shared/commands.ts';
 import { wallFrame } from '../shared/geometry.ts';
 import { emptyProject, type PhotoCamera, type Room, type Vec3 } from '../shared/model.ts';
 import { flatSurface, photoPose, toPhoto } from '../shared/photo.ts';
-import { PHOTO_LIMIT } from '../shared/scan.ts';
+import { PHOTO_LIMIT, type Scan } from '../shared/scan.ts';
 import sharp from 'sharp';
 
 // Die Datei stammt aus der iPhone-App: "swift test" in ios/Kern schreibt sie.
@@ -115,7 +115,7 @@ describe('Raumscan mit Fotos', () => {
   it('lehnt beschädigte und fremde Dateien ab', async () => {
     const parts = unzipSync(bytes), pack = (change: Record<string, Uint8Array | undefined>) => zipSync(Object.fromEntries(Object.entries({ ...parts, ...change }).filter(([, v]) => v)) as Record<string, Uint8Array>);
     // Neu gepackt, diesmal mit Kompression, bleibt die Datei lesbar.
-    expect((await photos.read(pack({}))).photos).toHaveLength(2);
+    expect(((await photos.read(pack({}))) as Scan).photos).toHaveLength(2);
     expect(await code(photos.read(bytes.slice(0, 2000)))).toBe('invalid_scan');
     expect(await code(photos.read(strToU8('Hallo')))).toBe('invalid_scan');
     expect(await code(photos.read(pack({ 'scan.json': undefined })))).toBe('invalid_scan');
@@ -139,7 +139,7 @@ describe('Raumscan mit Fotos', () => {
     const parts = unzipSync(bytes), photo = JSON.parse(strFromU8(parts['fotos.json'])).photos[0];
     const pack = (names: string[]) => zipSync({ 'scan.json': parts['scan.json'], 'fotos.json': strToU8(JSON.stringify({ photos: names.map((file) => ({ ...photo, file })) })), ...Object.fromEntries(names.map((n) => [`fotos/${n}`, parts['fotos/001.jpg']])) });
     const names = Array.from({ length: PHOTO_LIMIT + 1 }, (_, i) => `${i}.jpg`);
-    expect((await photos.read(pack(names.slice(1)))).photos).toHaveLength(PHOTO_LIMIT);
+    expect(((await photos.read(pack(names.slice(1)))) as Scan).photos).toHaveLength(PHOTO_LIMIT);
     expect(await code(photos.read(pack(names)))).toBe('invalid_scan');
     expect(await code(photos.read(pack(['1.jpg', '1.jpg'])))).toBe('invalid_scan');
   });

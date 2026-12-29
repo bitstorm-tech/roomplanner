@@ -12,7 +12,7 @@ import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
 import { PROJECTION } from '../../shared/furniture.ts';
-import type { Scan } from '../../shared/scan.ts';
+import { isHome, type HomeScan, type Scan } from '../../shared/scan.ts';
 import { ProjectMenu } from './ProjectMenu.tsx';
 import { ScanPanel, scanCall, useScanPreview, type ScanDraft } from './ScanPanel.tsx';
 
@@ -24,7 +24,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
-  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus'), [bare, setBare] = useState(false);
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string; info?: boolean } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus'), [bare, setBare] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), scanTarget = useRef<ScanTarget>('room'), [draft, setDraft] = useState<ScanDraft | null>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
@@ -136,24 +136,35 @@ export function App() {
 
   /** Datei der iPhone-App "Raumscan" wählen. */
   const chooseScan = (target: ScanTarget) => { scanTarget.current = target; scanFile.current?.click(); };
+  /** Was beim Zusammensetzen einer Wohnung zu prüfen ist, sieht man dem Grundriss nicht an. */
+  const showHome = (r: { notes: string[]; warnings: string[] }) => {
+    setMode('plan');
+    setSelection({});
+    setError({ text: 'Die Wohnung ist übernommen. Bitte prüfen:', hint: [...r.notes, ...r.warnings].join('\n'), info: true });
+  };
   const openScan = async (file: File) => {
     const target = scanTarget.current;
-    let scan: Scan;
+    let scan: Scan | HomeScan;
     try { scan = await readScan(file); } catch (e) { return setError({ text: `„${file.name}“: ${e instanceof Error ? e.message : String(e)}`, hint: e instanceof ApiError ? e.hint : undefined }); }
     setError(null);
     if (typeof target === 'object' && project) {
       setMarking(false);
       setMode('plan');
-      return setDraft({ project: project.id, room: target.replace, scan, turn: 0, openings: 'scan' });
+      // Aus einer Wohnung zuerst den gleichnamigen Raum vorschlagen, wechseln geht in der Vorschau.
+      const scans = isHome(scan) ? scan.rooms.map((r) => r.scan) : [scan], name = project.rooms.find((r) => r.id === target.replace)?.name;
+      return setDraft({ project: project.id, room: target.replace, scans, scan: scans.find((s) => s.name === name) ?? scans[0], turn: 0, openings: 'scan' });
     }
     if (target === 'project') {
-      // Der erste Raum gibt dem Projekt den Namen, umbenennen geht im Projektmenü.
+      // Raum oder Wohnung geben dem Projekt den Namen, umbenennen geht im Projektmenü.
       const r = await run('create_project', { name: scan.name, scan });
-      if (r) { setDraft(null); setSelection({ room: r.changed[0] }); }
+      if (!r) return;
+      setDraft(null);
+      if (isHome(scan)) showHome(r); else setSelection({ room: r.changed[0] });
       return;
     }
-    const r = await run('import_scan', scan);
+    const r = isHome(scan) ? await run('import_home', { scan }) : await run('import_scan', scan);
     if (!r) return;
+    if (isHome(scan)) return showHome(r);
     setMode('plan');
     setSelection({ room: r.changed[0] });
   };
@@ -238,7 +249,7 @@ export function App() {
         </div>
         {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} measuring={measuring} eyeHeight={engine.current && <EyeHeight engine={engine.current} />} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
         {locked && <div className="crosshair" aria-hidden="true" />}
-        {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
+        {error && <div className={error.info ? 'toast info' : 'toast'} role={error.info ? 'status' : 'alert'}><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
 
       <aside className="right">{fitting && preview && project ? <ScanPanel project={project} draft={fitting} preview={preview} onChange={setDraft} onApply={applyScan} onCancel={() => setDraft(null)} /> : project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} onScan={(replace) => chooseScan({ replace })} />}</aside>

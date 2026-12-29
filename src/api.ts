@@ -1,7 +1,7 @@
 import type { Project } from '../shared/model.ts';
 import type { AssetInfo } from '../shared/assets.ts';
 import type { CameraPose } from '../shared/camera.ts';
-import type { Scan } from '../shared/scan.ts';
+import type { HomeScan, Scan } from '../shared/scan.ts';
 import type { Job } from './render/engine.ts';
 
 export interface Snapshot { project: Project; history: { canUndo: boolean; canRedo: boolean } }
@@ -26,8 +26,8 @@ export async function call<T = any>(tool: string, args: object = {}): Promise<T>
 }
 
 /** Liest eine Datei der iPhone-App. Fotos daraus liegen danach auf dem Server. */
-export async function readScan(file: File): Promise<Scan> {
-  return (await answer<{ scan: Scan }>(await fetch('/api/scans', { method: 'POST', body: file }))).scan;
+export async function readScan(file: File): Promise<Scan | HomeScan> {
+  return (await answer<{ scan: Scan | HomeScan }>(await fetch('/api/scans', { method: 'POST', body: file }))).scan;
 }
 
 export interface Handlers {

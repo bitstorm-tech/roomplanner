@@ -1,5 +1,5 @@
 import type { Opening, Photo, PhotoCamera, Project, Room, Vec2, Vec3 } from './model.ts';
-import { add, cross, distanceToSegment, dot, len, mul, neighborsOf, norm, round, sub, wallFrame, wallHoles, type WallHole } from './geometry.ts';
+import { add, bounds, cross, distanceToSegment, dot, len, mul, neighborsOf, norm, polygonsOverlap, round, signedArea, sub, wallFrame, wallHoles, type WallHole } from './geometry.ts';
 
 /** Inhalt einer Datei der iPhone-App "Raumscan", siehe import_scan. */
 export interface Scan {
@@ -14,6 +14,17 @@ export interface Scan {
   /** surfaces nennt hier "wall1" oder "opening1", gezählt ab 1. */
   photos?: Photo[];
 }
+
+/** Mehrere Räume aus einer durchgehenden Aufnahme, siehe import_home. */
+export interface HomeScan {
+  format: 'raumplaner-wohnung';
+  name: string;
+  /** Ecken aus scan um angle (Bogenmaß) drehen und um at verschieben, dann liegen alle im selben Grundriss. floor ist die Höhe des Fußbodens. */
+  rooms: { at: Vec2; angle: number; floor: number; scan: Scan }[];
+}
+export const isHome = (s: Scan | HomeScan): s is HomeScan => 'rooms' in s;
+/** Höchstzahl der Räume einer Wohnung. */
+export const HOME_LIMIT = 60;
 
 /** Dateiname eines Fotos: Anfang der Prüfsumme seines Inhalts. */
 export const PHOTO_FILE = /^[0-9a-f]{24}\.jpg$/;
@@ -157,4 +168,101 @@ export function fitScan(p: Project, room: Room, scan: Scan, turn = 0): ScanFit {
   const first = options.reduce((b, o, i) => (o.score < options[b].score ? i : b), 0);
   const points = options[(first + turn) % 4].points.map((q) => q.map((v) => round(v, 4)) as Vec2);
   return { points, from: matchWalls(points, old) };
+}
+
+/** Dünner ist keine Zwischenwand. Liegen Räume näher aneinander, hat sich der Scan verschätzt. */
+const MIN_WALL = 0.06;
+/** Ab diesem Höhenunterschied des Bodens gehört ein Raum zu einer anderen Etage. */
+const STOREY = 1.2;
+
+export interface HomeLayout {
+  /** Ecken je Raum in der Reihenfolge des Scans. */
+  points: Vec2[][];
+  notes: string[];
+}
+
+/** Stellt die Räume einer Wohnung gerade und nebeneinander. Etagen und Räume, die nicht passen, stehen rechts daneben. */
+export function layoutHome(home: HomeScan): HomeLayout {
+  const { rooms } = home, notes: string[] = [], name = (i: number) => `"${rooms[i].scan.name}"`;
+  const middle = (p: Vec2[]) => mul(p.reduce((s, q) => add(s, q), [0, 0] as Vec2), 1 / p.length);
+
+  // Große Räume geben die gemeinsame Richtung vor. Kleine Schräglagen sind Fehler des Scans, größere echt.
+  const quarter = Math.PI / 2, aside = (angle: number) => angle - Math.round(angle / quarter) * quarter;
+  let common = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    let s = 0, c = 0;
+    for (const r of rooms) {
+      // Wirklich schräge Räume zählen nicht mit, sonst verdrehen sie die übrigen.
+      if (pass && Math.abs(aside(r.angle - common)) > (8 * Math.PI) / 180) continue;
+      const w = Math.abs(signedArea(r.scan.corners));
+      s += w * Math.sin(4 * r.angle); c += w * Math.cos(4 * r.angle);
+    }
+    if (Math.hypot(s, c) > 1e-9) common = Math.atan2(s, c) / 4;
+  }
+  const points = rooms.map((r, i) => {
+    const angle = r.angle - common, straight = angle - aside(angle), off = Math.abs(aside(angle)), kept = off < (4 * Math.PI) / 180 ? straight : angle;
+    if (kept !== straight) notes.push(`${name(i)} steht im Scan um ${round((off * 180) / Math.PI, 0)}° schräg zu den übrigen Räumen und bleibt so.`);
+    const center = rotate(add(rotate(middle(r.scan.corners), r.angle), r.at), -common), from = middle(r.scan.corners);
+    return r.scan.corners.map((p) => add(rotate(sub(p, from), kept), center));
+  });
+
+  // Etagen: Räume, deren Böden auf ähnlicher Höhe liegen.
+  const storeys: number[][] = [];
+  for (const i of rooms.map((_, k) => k).sort((a, b) => rooms[a].floor - rooms[b].floor)) {
+    const last = storeys.at(-1);
+    if (last && rooms[i].floor - rooms[last.at(-1)!].floor < STOREY) last.push(i); else storeys.push([i]);
+  }
+  storeys.sort((a, b) => b.length - a.length);
+  const shift = (i: number, d: Vec2) => { points[i] = points[i].map((p) => add(p, d)); };
+
+  const levels: number[][] = [], beside: number[][] = [];
+  for (const storey of storeys) {
+    const moved = separate(points, storey, shift);
+    for (const [key, d] of moved) if (d > 0.03) { const [a, b] = key.split(' ').map(Number); notes.push(`${name(a)} und ${name(b)} lagen im Scan zu nah beieinander und sind um ${round(d * 100, 0)} cm auseinandergerückt. Bitte die Dicke der Zwischenwand prüfen.`); }
+    // Was sich danach noch überschneidet, ließ sich nicht einordnen. Der kleinere Raum weicht.
+    const fits: number[] = [];
+    for (const i of [...storey].sort((a, b) => Math.abs(signedArea(points[b])) - Math.abs(signedArea(points[a])))) {
+      const hit = fits.find((j) => polygonsOverlap(points[i], points[j]));
+      if (hit === undefined) { fits.push(i); continue; }
+      beside.push([i]);
+      notes.push(`${name(i)} überschneidet sich im Scan mit ${name(hit)} und steht deshalb rechts neben der Wohnung. Mit update_room (moveTo) an seinen Platz schieben.`);
+    }
+    levels.push(fits);
+  }
+  if (storeys.length > 1) notes.push(`Die Räume liegen auf ${storeys.length} Etagen. Jede steht für sich im Grundriss, weil ein Projekt nur eine Ebene kennt.`);
+  // Die Etage mit den meisten Räumen zuerst, alles Weitere mit Abstand rechts daneben.
+  let x = 0;
+  for (const g of [...levels, ...beside]) {
+    const b = bounds(g.flatMap((i) => points[i]));
+    for (const i of g) shift(i, [x - b.minX, -b.minY]);
+    x += b.maxX - b.minX + 1;
+  }
+  return { points: points.map((p) => p.map((q) => q.map((v) => round(v, 4)) as Vec2)), notes };
+}
+
+/** Rückt Räume auseinander, zwischen denen keine Wand mehr Platz hat. Liefert je Paar "a b", wie weit. */
+function separate(points: Vec2[][], rooms: number[], shift: (i: number, d: Vec2) => void): Map<string, number> {
+  const moved = new Map<string, number>();
+  for (let pass = 0; pass < 60; pass++) {
+    let calm = true;
+    for (const [k, a] of rooms.entries()) for (const b of rooms.slice(k + 1)) {
+      const overlap = polygonsOverlap(points[a], points[b]), found: { need: number; along: number; inward: Vec2 }[] = [];
+      points[a].forEach((_, i) => points[b].forEach((_, j) => {
+        const e = edge(points[a], i), f = edge(points[b], j);
+        if (dot(e.dir, f.dir) > -0.98) return;
+        const gap = -dot(sub(f.mid, e.mid), e.inward), along = Math.min(e.length, dot(sub(f.a, e.a), e.dir)) - Math.max(0, dot(sub(f.b, e.a), e.dir));
+        if (gap < MIN_WALL - 1e-4 && gap > -0.35 && along > 0) found.push({ need: MIN_WALL - gap, along, inward: e.inward });
+      }));
+      if (!found.length) continue;
+      // Berühren sich nur zwei Ecken, genügt eine Richtung.
+      const push = found.filter((x) => x.along > 0.1).sort((x, y) => y.need - x.need)[0] ?? (overlap ? found.sort((x, y) => x.need - y.need)[0] : undefined);
+      if (!push) continue;
+      calm = false;
+      shift(a, mul(push.inward, push.need / 2));
+      shift(b, mul(push.inward, -push.need / 2));
+      moved.set(`${a} ${b}`, (moved.get(`${a} ${b}`) ?? 0) + push.need);
+    }
+    if (calm) break;
+  }
+  return moved;
 }

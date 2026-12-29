@@ -1,20 +1,31 @@
 import Foundation
 
-/// Schreibt ein ZIP ohne Kompression. JPEGs würden dadurch ohnehin nicht kleiner.
+/// Schreibt ein ZIP ohne Kompression, JPEGs würden dadurch ohnehin nicht kleiner.
+/// Es entsteht direkt auf der Platte, denn die Fotos einer Wohnung sind zusammen über 100 MB groß.
 struct ZipFile {
-    private var body = Data(), directory = Data(), count: UInt16 = 0
+    private let file: FileHandle
+    private var position = 0, directory = Data(), count: UInt16 = 0
 
-    mutating func add(_ name: String, _ data: Data) {
-        let name = Data(name.utf8), crc = Self.crc(data), size = UInt32(data.count), start = UInt32(body.count)
+    init(_ url: URL) throws {
+        try Data().write(to: url)
+        file = try FileHandle(forWritingTo: url)
+    }
+
+    mutating func add(_ name: String, _ data: Data) throws {
+        let name = Data(name.utf8), crc = Self.crc(data), size = UInt32(data.count), start = UInt32(position)
         // Version, Kennzeichen für UTF-8, keine Kompression, 1.1.1980, Prüfsumme, zweimal die Größe, Länge des Namens, keine Zusätze.
         let common = Self.bytes(UInt16(20), UInt16(0x0800), UInt16(0), UInt16(0), UInt16(0x21)) + Self.bytes(crc, size, size) + Self.bytes(UInt16(name.count), UInt16(0))
-        body += Self.bytes(UInt32(0x0403_4b50)) + common + name + data
+        let head = Self.bytes(UInt32(0x0403_4b50)) + common + name
+        try file.write(contentsOf: head)
+        try file.write(contentsOf: data)
+        position += head.count + data.count
         directory += Self.bytes(UInt32(0x0201_4b50)) + Self.bytes(UInt16(20)) + common + Self.bytes(UInt16(0), UInt16(0), UInt16(0)) + Self.bytes(UInt32(0), start) + name
         count += 1
     }
 
-    var data: Data {
-        body + directory + Self.bytes(UInt32(0x0605_4b50)) + Self.bytes(UInt16(0), UInt16(0), count, count) + Self.bytes(UInt32(directory.count), UInt32(body.count)) + Self.bytes(UInt16(0))
+    func close() throws {
+        try file.write(contentsOf: directory + Self.bytes(UInt32(0x0605_4b50)) + Self.bytes(UInt16(0), UInt16(0), count, count) + Self.bytes(UInt32(directory.count), UInt32(position)) + Self.bytes(UInt16(0)))
+        try file.close()
     }
 
     private static func bytes<T: FixedWidthInteger>(_ values: T...) -> Data {
