@@ -20,6 +20,11 @@ export const PHOTO_FILE = /^[0-9a-f]{24}\.jpg$/;
 /** Höchstzahl der Fotos eines Scans. Die App wählt 24 aus, dazu kommen von Hand hinzugefügte. */
 export const PHOTO_LIMIT = 500;
 
+/** Bildgröße und Brennweite eines echten Fotos. Aus ihnen folgt die Größe berechneter Vergleichsbilder. */
+export function validCamera({ size, focal }: Pick<PhotoCamera, 'size' | 'focal'>): boolean {
+  return size.every((v) => Number.isInteger(v) && v >= 16 && v <= 20_000) && Math.max(...size) <= 4 * Math.min(...size) && focal.every((v) => v >= 1 && v <= 1e6);
+}
+
 export interface ScanFit {
   /** Ecken des Scans an ihrem Platz im Projekt, in der Reihenfolge der Datei. */
   points: Vec2[];

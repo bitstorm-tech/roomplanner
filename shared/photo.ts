@@ -1,6 +1,7 @@
 import type { CameraPose } from './camera.ts';
 import { CommandError } from './commands.ts';
 import { bounds, ceilingHeightAt, wallFrame, wallTop } from './geometry.ts';
+import { validCamera } from './scan.ts';
 import type { PhotoCamera, Project, Room, Vec2, Vec3 } from './model.ts';
 
 const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -74,5 +75,7 @@ export function findPhoto(p: Project, file: string, room?: string) {
 
 export function cameraOf(hit: ReturnType<typeof findPhoto>): PhotoCamera {
   if (!hit.photo.camera) throw new CommandError('photo_without_camera', `Zum Foto "${hit.photo.file}" ist keine Kameraposition bekannt.`, 'Es wurde nicht während des Scans aufgenommen. get_photo ohne surface zeigt es trotzdem. Für diesen Schritt ein Foto wählen, bei dem get_scene camera: true nennt.');
+  // Auch ein gespeichertes Projekt kann falsche Werte enthalten.
+  if (!validCamera(hit.photo.camera)) throw new CommandError('photo_camera_invalid', `Die Kameradaten zum Foto "${hit.photo.file}" sind unbrauchbar.`, 'Den Scan neu importieren oder ein anderes Foto wählen.');
   return hit.photo.camera;
 }

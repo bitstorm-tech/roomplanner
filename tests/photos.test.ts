@@ -182,6 +182,19 @@ describe('Fotos auswerten', () => {
     expect(await flatten(jpeg, camera, flatSurface(room, 'r.w4'), 1000)).toBeNull();
   });
 
+  it('lehnen Kameras mit unmöglicher Bildgröße ab, auch in gespeicherten Projekten', async () => {
+    const { scan } = await tool('read_scan', { file: FILE }), [first, second] = scan.photos;
+    const bad: Partial<PhotoCamera>[] = [{ size: [-5000, 1] }, { size: [0, 0] }, { size: [1e9, 1e9] }, { size: [20000, 1] }, { size: [1440.5, 1920] }, { focal: [0, 0] }, { focal: [-1400, 1400] }];
+    for (const x of bad) expect(await code(tool('create_project', { name: 'X', scan: { ...scan, photos: [{ ...first, camera: { ...first.camera, ...x } }, second] } }))).toBe('invalid_arguments');
+    await tool('create_project', { name: 'Neu', scan });
+    const photo = store.project.rooms[0].photos![0], good = photo.camera!;
+    for (const x of bad) {
+      photo.camera = { ...good, ...x };
+      expect(await code(tool('compare_photo', { file: photo.file }))).toBe('photo_camera_invalid');
+      expect(await code(tool('get_photo', { file: photo.file, surface: 'floor' }))).toBe('photo_camera_invalid');
+    }
+  });
+
   it('melden Fotos ohne Kamera und unbekannte Flächen verständlich', async () => {
     const { scan } = await tool('read_scan', { file: FILE });
     await tool('create_project', { name: 'Neu', scan });

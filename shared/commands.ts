@@ -5,7 +5,7 @@ import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION,
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import { tilesOf } from './tiles.ts';
-import { fitScan, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
+import { fitScan, validCamera, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
 import {
   add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
@@ -127,7 +127,7 @@ const scanFile = z.strictObject({
       z.strictObject({
         file: z.string().regex(PHOTO_FILE, 'Dateiname aus read_scan'),
         surfaces: z.array(z.string().regex(/^(floor|ceiling|(wall|opening)[1-9]\d{0,2})$/)).min(1).max(300),
-        camera: z.strictObject({ position: vec3, right: vec3, down: vec3, focal: pixels, center: pixels, size: pixels }).optional(),
+        camera: z.strictObject({ position: vec3, right: vec3, down: vec3, focal: pixels, center: pixels, size: pixels }).refine(validCamera, 'Bildgröße oder Brennweite sind unmöglich.').optional(),
       }),
     )
     .max(PHOTO_LIMIT)
