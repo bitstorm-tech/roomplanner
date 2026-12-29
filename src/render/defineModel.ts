@@ -1,5 +1,5 @@
 import type * as THREE from 'three/webgpu';
-import type { Vec2, Vec3 } from '../../shared/model.ts';
+import type { Footprint, Vec2, Vec3 } from '../../shared/model.ts';
 import type { ParamSpecs, Resolved } from '../../shared/models.ts';
 
 /**
@@ -45,6 +45,9 @@ export interface Model<P extends ParamSpecs = ParamSpecs> {
   params: P;
   /** Gesamtmaße [Breite, Tiefe, Höhe] einschließlich Griffen und Füßen. */
   size: (p: Resolved<P>) => Vec3;
+  /** Optional für abweichende Grundrisse. points enthält [x, z] wie in build, von oben im Uhrzeigersinn.
+   * frontEdge zählt ab 0 und bezeichnet die Kante von points[i] zur nächsten Ecke. */
+  footprint?: (p: Resolved<P>) => Footprint;
   build: (kit: Kit, p: Resolved<P>) => void;
 }
 export const defineModel = <P extends ParamSpecs>(m: Model<P>): Model<P> => m;

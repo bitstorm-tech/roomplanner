@@ -11,6 +11,7 @@ import { describeProject } from '../shared/describe.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
 import { furnitureAt, wallBehind } from '../shared/furniture.ts';
 import { markerPlace } from '../shared/markers.ts';
+import type { Footprint } from '../shared/model.ts';
 import { resolveView } from '../shared/camera.ts';
 
 type Box = { min: number[]; max: number[] };
@@ -75,6 +76,17 @@ describe('Hinweise für Agenten', () => {
 });
 
 describe('Import', () => {
+  it('übernimmt die geprüfte Stellfläche einer GLB-Version bis zum Aufstellen', async () => {
+    const footprint: Footprint = { points: [[-0.5, 0], [0.5, 0], [0.5, 0.6], [0, 0.6], [-0.5, 0.3]], frontEdge: 3 };
+    expect((await failure(add({ footprint: { ...footprint, frontEdge: 5 } }))).code).toBe('asset_invalid');
+    expect((await add({ footprint })).asset.footprint).toEqual(footprint);
+    await add({ newVersion: true });
+    await tool('place_asset', { asset: 'schrank-eiche', version: 1, wall: 'a.w2' });
+    expect(store.project.rooms[0].furniture[0].footprint).toEqual(footprint);
+    await tool('update_furniture', { furniture: 'a.schrank-eiche', version: 2 });
+    expect(store.project.rooms[0].furniture[0].footprint).toBeUndefined();
+  });
+
   it('nimmt ein maßhaltiges Modell mit Quelldatei auf, auch über einen Neustart', async () => {
     const r = await add({ sourceFile: await file('m.py', 'W = 1') });
     expect(r.asset).toMatchObject({ id: 'schrank-eiche', version: 1, size: SIZE });

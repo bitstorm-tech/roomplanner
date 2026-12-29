@@ -1,4 +1,6 @@
 import { CommandError } from './commands.ts';
+import { cross, EPS, sub } from './geometry.ts';
+import type { Footprint, Vec3 } from './model.ts';
 
 /** Einstellbarer Wert eines Möbelmodells. */
 export type ParamSpec =
@@ -46,3 +48,20 @@ export function specProblems(specs: ParamSpecs): string[] {
 }
 
 export const validSize = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((x) => Number.isFinite(x) && x > 0);
+
+/** Jede Kante eines streng konvexen Umrisses hat alle übrigen Ecken auf derselben Seite. */
+export function footprintProblem(shape: Footprint | undefined, [width, depth]: Vec3): string | null {
+  if (!Array.isArray(shape?.points) || shape.points.length < 3) return 'footprint.points braucht mindestens drei Ecken.';
+  const { points, frontEdge } = shape;
+  if (!Number.isInteger(frontEdge) || frontEdge < 0 || frontEdge >= points.length) return 'footprint.frontEdge muss eine Kante ab Index 0 bezeichnen.';
+  for (const p of points) {
+    if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return 'footprint.points braucht Zahlenpaare [x, z].';
+    if (Math.abs(p[0]) > width / 2 + EPS || p[1] < -EPS || p[1] > depth + EPS) return 'footprint liegt außerhalb der Maße aus size.';
+  }
+  for (const [i, a] of points.entries()) {
+    const next = (i + 1) % points.length, edge = sub(points[next], a);
+    if (points.some((p, j) => j !== i && j !== next && cross(edge, sub(p, a)) <= 1e-10))
+      return 'footprint muss streng konvex sein. Ecken von oben im Uhrzeigersinn angeben, ohne den Startpunkt zu wiederholen.';
+  }
+  return null;
+}

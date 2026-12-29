@@ -60,7 +60,14 @@ export interface Lamp {
   kelvin: number;
 }
 
-/** Aufgestelltes Möbel. Das Modell selbst liegt im Katalog; hier stehen nur Verweis und Lage. */
+/** Konvexer Umriss in lokalen Modellkoordinaten [x, z], von oben im Uhrzeigersinn. */
+export interface Footprint {
+  points: Vec2[];
+  /** Index der ersten Ecke der Frontkante, gezählt ab 0. */
+  frontEdge: number;
+}
+
+/** Aufgestelltes Möbel mit den zur Planung benötigten Maßen aus dem Katalog. */
 export interface Furniture {
   id: string;
   /** Katalog-ID und Version: Nummer eines GLB-Modells oder Prüfsumme eines Modells als Code, siehe AssetInfo. */
@@ -71,7 +78,9 @@ export interface Furniture {
   name: string;
   /** Breite, Tiefe, Höhe. */
   size: Vec3;
-  /** Mitte der Stellfläche im Grundriss. */
+  /** Ohne Angabe gilt das Rechteck aus Breite und Tiefe. */
+  footprint?: Footprint;
+  /** Mitte des umschließenden Rechtecks im Grundriss. */
   position: Vec2;
   /** Unterkante über dem Boden. */
   elevation: number;

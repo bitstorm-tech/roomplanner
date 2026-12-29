@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { AssetChoice, AssetInfo, AssetLookup, AssetMeta, FurnitureModel } from '../shared/assets.ts';
 import { CommandError } from '../shared/commands.ts';
 import { missingAssetHint } from '../shared/guide.ts';
-import type { Furniture, Project, Vec3 } from '../shared/model.ts';
-import { resolveParams, type ParamValue } from '../shared/models.ts';
+import type { Footprint, Furniture, Project, Vec3 } from '../shared/model.ts';
+import { footprintProblem, resolveParams, type ParamValue } from '../shared/models.ts';
 import { inspectGlb, MAX_BYTES } from './glb.ts';
 import { Models } from './models.ts';
 
@@ -16,6 +16,7 @@ export interface AssetImport {
   name: string;
   description: string;
   size: { width: number; depth: number; height: number };
+  footprint?: Footprint;
   source: string;
   sourceFile?: string;
   id?: string;
@@ -91,7 +92,7 @@ export class Assets implements AssetLookup {
     if (this.index.has(id) || !this.models.has(id)) {
       const m = this.get(id, version);
       if (Object.keys(params).length) throw new CommandError('invalid_params', `"${id}" ist ein GLB-Modell ohne einstellbare Werte.`);
-      return { asset: id, version: m.version, name: m.name, size: m.size };
+      return { asset: id, version: m.version, name: m.name, size: m.size, ...(m.footprint ? { footprint: m.footprint } : {}) };
     }
     const bad = this.models.broken().find((b) => b.id === id);
     if (bad) throw new CommandError('asset_broken', `Das Modell "${id}" hat Mängel: ${bad.problems.join(' ')}`, `Die Datei ${bad.file} korrigieren.`);
@@ -179,7 +180,10 @@ export class Assets implements AssetLookup {
       if (!known && a.newVersion) throw new CommandError('asset_not_found', `Von "${id}" gibt es noch keine Version.`, 'Beim ersten Import newVersion weglassen.');
       const glb = await this.load(a.file, ['.glb'], MAX_BYTES), expected: Vec3 = [a.size.width, a.size.depth, a.size.height];
       const info = await inspectGlb(glb, expected), source = a.sourceFile ? await this.load(a.sourceFile, ['.py', '.blend'], MAX_SOURCE) : null;
+      const problem = a.footprint && footprintProblem(a.footprint, info.size);
+      if (problem) throw new CommandError('asset_invalid', problem);
       const meta: AssetMeta = {
+        ...(a.footprint ? { footprint: a.footprint } : {}),
         id, version: Math.max(known?.at(-1)?.version ?? 0, await this.deletedVersion(id)) + 1, name: a.name, description: a.description, size: info.size, source: a.source,
         triangles: info.triangles, bytes: glb.length, materials: info.materials, sourceFile: source ? (path.extname(a.sourceFile!).slice(1).toLowerCase() as 'py' | 'blend') : null, created: new Date().toISOString(),
       };

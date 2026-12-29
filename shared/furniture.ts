@@ -1,6 +1,6 @@
 import type { AssetLookup, FurnitureModel } from './assets.ts';
 import type { Furniture, Project, Room, Vec2 } from './model.ts';
-import { add, ceilingHeightAt, dot, mul, norm, pointInPolygon, round, segmentsCross, sub, wallFrame, wallHoles } from './geometry.ts';
+import { add, ceilingHeightAt, clipHalfPlane, dot, mul, norm, pointInPolygon, round, segmentsCross, sub, wallFrame, wallHoles } from './geometry.ts';
 
 /** So tief steht die Sockelleiste vor der Wand; Möbel stehen davor. */
 export const SKIRTING_DEPTH = 0.014;
@@ -18,11 +18,21 @@ export function axes(rotation: number): { right: Vec2; front: Vec2 } {
   return { right: [c, s], front: [s, -c] };
 }
 
-/** Stellfläche: hinten links, hinten rechts, vorne rechts, vorne links (von oben, mit Blick zur Rückseite). */
+/** Stellfläche in Raumkoordinaten, im Uhrzeigersinn. grow verschiebt die Kanten für Abstandsprüfungen. */
 export function footprint(f: Furniture, grow = 0): Vec2[] {
-  const { right, front } = axes(f.rotation), w = Math.max(0.001, f.size[0] / 2 + grow), d = Math.max(0.001, f.size[1] / 2 + grow);
+  const { right, front } = axes(f.rotation);
   const at = (a: number, b: number) => add(add(f.position, mul(right, a)), mul(front, b));
-  return [at(-w, -d), at(w, -d), at(w, d), at(-w, d)];
+  const outline = f.footprint?.points.map(([x, z]) => at(x, z - f.size[1] / 2));
+  if (outline && !grow) return outline;
+  const w = Math.max(0.001, f.size[0] / 2 + grow), d = Math.max(0.001, f.size[1] / 2 + grow);
+  let poly = [at(-w, -d), at(w, -d), at(w, d), at(-w, d)];
+  if (!outline) return poly;
+  // Das umschließende Rechteck an den versetzten Kanten abschneiden, auch an der schrägen Front.
+  for (const [i, a] of outline.entries()) {
+    const [dx, dy] = norm(sub(outline[(i + 1) % outline.length], a)), outward: Vec2 = [-dy, dx];
+    poly = clipHalfPlane(poly, outward, dot(outward, a) + grow);
+  }
+  return poly.length >= 3 ? poly : outline;
 }
 
 /** Lage an einer Wand: offset vom linken Wandende, distance zwischen Wand und Rückseite. */
@@ -49,6 +59,7 @@ export function changeModel(room: Room, f: Furniture, next: FurnitureModel) {
   const behind = wallBehind(room, f);
   Object.assign(f, next);
   if (!next.params) delete f.params;
+  if (!next.footprint) delete f.footprint;
   if (behind) Object.assign(f, placeAtWall(room, behind.index, f.size, behind.offset, behind.distance));
 }
 
@@ -57,7 +68,7 @@ export function refreshFurniture(p: Project, assets?: AssetLookup): Project {
   let copy: Project | null = null;
   p.rooms.forEach((r, i) => r.furniture.forEach((f, k) => {
     const next = assets?.current(f);
-    if (!next || (next.version === f.version && next.name === f.name && next.size.every((v, c) => v === f.size[c]))) return;
+    if (!next || (next.version === f.version && next.name === f.name && next.size.every((v, c) => v === f.size[c]) && JSON.stringify(next.footprint) === JSON.stringify(f.footprint))) return;
     copy ??= structuredClone(p);
     changeModel(copy.rooms[i], copy.rooms[i].furniture[k], next);
   }));
@@ -115,7 +126,7 @@ export function furnitureWarnings(p: Project, room: Room): string[] {
   const out: string[] = [], doors = doorZones(p, room);
   room.furniture.forEach((f, i) => {
     const print = footprint(f, -SLACK), low = f.elevation + SLACK, high = f.elevation + f.size[2] - SLACK, n = room.points.length;
-    const outside = print.some((q) => !pointInPolygon(q, room.points)) || print.some((q, k) => room.points.some((a, j) => segmentsCross(q, print[(k + 1) % 4], a, room.points[(j + 1) % n])));
+    const outside = print.some((q) => !pointInPolygon(q, room.points)) || print.some((q, k) => room.points.some((a, j) => segmentsCross(q, print[(k + 1) % print.length], a, room.points[(j + 1) % n])));
     if (outside) out.push(`"${f.id}" ragt in eine Wand oder aus dem Raum "${room.id}" hinaus.`);
     else {
       const free = Math.min(...print.map((q) => ceilingHeightAt(room, q)));

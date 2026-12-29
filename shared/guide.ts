@@ -48,6 +48,7 @@ Notizen beschreiben nur, was an diese Stelle soll. Markierungen, die du nicht er
 - Mehrere Projekte: list_projects, create_project, open_project, duplicate_project, rename_project, delete_project. Es ist immer genau eines geöffnet, für alle Fenster und Agenten gemeinsam; alle anderen Werkzeuge wirken darauf.
 - undo macht den letzten Befehl oder die letzte Batch-Liste vollständig rückgängig.
 - Aufgestellte Möbel haben eigene IDs wie <raum>.<name>; mit update_furniture verschieben und über params einstellen, mit delete_furniture entfernen. Der Katalog gilt für alle Projekte. Wer eine Datei in src/models ändert, ändert alle aufgestellten Exemplare.
+- Für Möbel mit eigener Kontur liefern list_assets und get_scene unter footprint die lokalen [x, z]-Ecken in Metern ab der Mitte der Rückseite. frontEdge zählt ab 0. Die Position bleibt die Mitte des umschließenden Rechtecks.
 - render_view braucht ein geöffnetes Browserfenster der App. get_floorplan funktioniert immer.
 - Fehlen dir Maße, frage den Menschen, statt zu raten: Wandlängen, Raumhöhe, Lage und Größe von Türen und Fenstern, Brüstungshöhe, Himmelsrichtung.
 `;
@@ -167,6 +168,12 @@ Lage und Maße (werden geprüft):
 - Auch Hängeschränke beginnen bei y = 0; die Höhe über dem Boden setzt place_asset mit elevation.
 - size und gebaute Form müssen auf 1 cm übereinstimmen, mit den Vorgaben und mit jedem einzelnen Grenzwert der params.
 
+Grundriss und Kollisionen
+- Standard ist das Rechteck aus Breite und Tiefe. Für einen Eckschrank oder ein anderes konvexes Möbel mit abweichender Form ergänze footprint(p). Nutze dieselben Maße und Punkte wie in build.
+- Beispiel für einen 1 × 1 m großen Eckschrank mit schräger Front vorne links
+  footprint: () => ({ points: [[-0.5, 0], [0.5, 0], [0.5, 1], [0, 1], [-0.5, 0.5]], frontEdge: 3 }),
+- Gib die [x, z]-Ecken in Metern von oben im Uhrzeigersinn an. Der Umriss muss streng konvex sein und innerhalb von size liegen. Den ersten Punkt am Ende weglassen. frontEdge ist der Index der ersten Ecke der Frontkante, gezählt ab 0.
+
 Einstellbare Werte (params):
 - Nur aufnehmen, was es bei diesem Möbel wirklich in Varianten gibt oder der Mensch ausprobieren will. Ein Einzelstück braucht keine: params: {}.
 - Maße width, depth und height nennen, dann findet list_assets das Möbel auch nach Maß.
@@ -218,6 +225,7 @@ Lage und Maße (wird beim Import geprüft):
 - 1 Einheit = 1 Meter, z nach oben.
 - Rückseite bei y = 0, Vorderseite nach -y, mittig auf x = 0, Unterkante bei z = 0. Auch Hängeschränke beginnen bei z = 0; die Höhe über dem Boden setzt place_asset mit elevation.
 - Gesamtmaße auf 1 cm genau.
+- Bei einer abweichenden konvexen Stellfläche import_asset mit footprint aufrufen. Unter points die Ecken aus Blender als [x, -y] im Uhrzeigersinn von oben angeben. frontEdge ist der Index der ersten Ecke der Frontkante, gezählt ab 0.
 
 Damit es echt aussieht:
 - Bauteile einzeln mit echter Materialstärke (Platten meist 16 bis 22 mm), Fugen von 2 bis 4 mm zwischen Fronten.

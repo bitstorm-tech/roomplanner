@@ -75,6 +75,8 @@ Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Norm
 3. Der Agent legt die Datei an. Sie erscheint sofort im Katalog, ohne Import, Neustart oder Build. Stimmen Maße oder Lage nicht, nennt `list_assets` die Mängel unter `broken`.
 4. `place_asset` stellt das Möbel an eine Wand oder frei in den Raum und meldet Zusammenstöße mit Wänden, Türen, Dachschrägen und anderen Möbeln.
 
+Modelle können mit `footprint(p)` eine eigene konvexe Stellfläche und eine Frontkante angeben. Der [Eckschrank](src/models/rauch-eckschrank-sonoma.ts) verwendet dafür dieselben fünf Ecken wie für seine Deckplatte. Grundriss, Markierungen und Kollisionsprüfung verwenden diese Kontur. Ohne Angabe gilt das Rechteck aus Breite und Tiefe.
+
 Einstellbare Werte wie Breite, Türenzahl oder Farbe (`params`) gelten je aufgestelltem Möbel und lassen sich auch in der Seitenleiste ändern. Wer die Datei ändert, ändert alle aufgestellten Exemplare; frühere Fassungen bewahrt Git. Der Ordner ist Teil des öffentlichen Repositorys, Grundrisse in `data/` sind es nicht.
 
 Für Sofas, Kissen und fertige Herstellermodelle gibt es den Weg über GLB-Dateien, etwa aus Blender: `get_asset_guide` mit `kind: "blender"`, dann `import_asset`. Diese Modelle liegen unter `data/assets/` und haben unveränderliche Versionsnummern; aufgestellte Möbel behalten ihre, bis `update_furniture` sie wechselt.

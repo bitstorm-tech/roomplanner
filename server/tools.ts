@@ -61,6 +61,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
 
   const brief = (m: AssetInfo) => ({
     id: m.id, name: m.name, description: m.description, size: { width: m.size[0], depth: m.size[1], height: m.size[2] }, source: m.source, files: assets.files(m),
+    ...(m.footprint ? { footprint: m.footprint } : {}),
     ...(typeof m.version === 'string' ? { params: m.params } : { version: m.version, versions: assets.versions(m.id) }),
   });
 
@@ -116,6 +117,10 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
         name: z.string().min(1).max(80).describe('Name des Möbels, z. B. "Kleiderschrank Eiche".'),
         description: z.string().min(1).max(500).describe('Woran man es erkennt: Art, Aufteilung, Material, Farbe, Besonderheiten. Danach wird gesucht.'),
         size: z.strictObject({ width: z.number().min(0.01).max(20), depth: z.number().min(0.01).max(20), height: z.number().min(0.01).max(20) }).describe('Gemessene Gesamtmaße des echten Möbels in Metern, einschließlich Griffen und Füßen. Das Modell muss auf 1 cm genau passen.'),
+        footprint: z.strictObject({
+          points: z.array(z.tuple([z.number(), z.number()])).min(3).max(128).describe('Streng konvexe Kontur im Uhrzeigersinn von oben. Lokale [x, z] in Metern ab Mitte der Rückseite, x nach rechts, z nach vorne. Startpunkt nur einmal angeben.'),
+          frontEdge: z.int().nonnegative().describe('Index der ersten Ecke der Frontkante, gezählt ab 0.'),
+        }).optional().describe('Eigene Stellfläche für Grundriss und Kollisionen, etwa für einen Eckschrank. Standard ist das Rechteck aus size.'),
         source: z.string().min(1).max(500).describe('Woher Maße und Aussehen stammen, z. B. "Aufmaß und drei Fotos des Nutzers" oder "Herstellerangaben".'),
         sourceFile: z.string().optional().describe('Absoluter Pfad des Blender-Skripts (.py) oder der .blend-Datei. Wird für spätere Varianten aufbewahrt.'),
         id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'Nur Kleinbuchstaben, Ziffern und -').optional().describe('Katalog-ID. Ohne Angabe aus dem Namen gebildet.'),
@@ -165,7 +170,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
     {
       name: 'get_floorplan',
       title: 'Grundriss als Bild',
-      description: 'Zeichnet den bemaßten Grundriss mit Raum-, Wand- und Öffnungs-IDs und den Markierungen als PNG. Braucht kein Browserfenster. Ideal zum Prüfen der Geometrie.',
+      description: 'Zeichnet den bemaßten Grundriss mit Raum-, Wand- und Öffnungs-IDs, Möbelumrissen samt Frontkante und Markierungen als PNG. Braucht kein Browserfenster. Ideal zum Prüfen der Geometrie.',
       input: z.strictObject({ width: z.int().min(300).max(3000).default(1200) }),
       readOnly: true,
       run: async (a) => ({ data: { revision: store.project.revision }, image: await sharp(Buffer.from(floorplanSvg(store.project, a.width))).png().toBuffer() }),

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { resolveParams, specProblems, validSize, type ParamValue, type ParamValues } from '../../shared/models.ts';
+import { footprintProblem, resolveParams, specProblems, validSize, type ParamValue, type ParamValues } from '../../shared/models.ts';
 import { WOODS, type Grain, type Kit, type Model } from './defineModel.ts';
 import { Parts } from './geometry.ts';
 import { aluminium, custom, glass, lacquer, metal, satinGlass, steel, veneer } from './materials.ts';
@@ -97,10 +97,15 @@ export function modelProblems(model: Model): string[] {
 function caseProblems(model: Model, given: ParamValues): string[] {
   const at = Object.keys(given).length ? ` (bei ${Object.entries(given).map(([k, v]) => `${k} = ${v}`).join(', ')})` : '';
   try {
-    const size = model.size(resolveParams(model.params, given)), { meshes, bounds: b } = buildModel(model, given);
+    const params = resolveParams(model.params, given), size = model.size(params);
+    if (!validSize(size)) return [`size liefert keine gültigen Maße [Breite, Tiefe, Höhe]${at}.`];
+    if (model.footprint !== undefined) {
+      const problem = footprintProblem(model.footprint(params), size);
+      if (problem) return [problem + at];
+    }
+    const { meshes, bounds: b } = buildModel(model, given);
     const triangles = meshes.reduce((s, m) => s + m.geometry.attributes.position.count / 3, 0), sound = meshes.every((m) => m.geometry.attributes.position.array.every(Number.isFinite));
     for (const m of meshes) m.geometry.dispose();
-    if (!validSize(size)) return [`size liefert keine gültigen Maße [Breite, Tiefe, Höhe]${at}.`];
     if (!triangles || !sound) return [`build erzeugt keine gültige Geometrie${at}.`];
     if (triangles > MAX_TRIANGLES) return [`${Math.round(triangles)} Dreiecke${at}, erlaubt sind ${MAX_TRIANGLES}.`];
     const built = [b.max.x - b.min.x, b.max.z - b.min.z, b.max.y - b.min.y], out: string[] = [];

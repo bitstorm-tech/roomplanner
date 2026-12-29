@@ -7,7 +7,11 @@ import { Clients } from '../server/clients.ts';
 import { Store } from '../server/store.ts';
 import { createTools } from '../server/tools.ts';
 import { parseArgs } from '../shared/commands.ts';
-import { wallBehind } from '../shared/furniture.ts';
+import { floorplanSvg, path as svgPath, planGeometry } from '../shared/floorplan.ts';
+import { furnitureAt, furnitureWarnings, wallBehind } from '../shared/furniture.ts';
+import { cross, pointInPolygon, round, sub } from '../shared/geometry.ts';
+import { spotInPlan } from '../shared/markers.ts';
+import { footprintProblem } from '../shared/models.ts';
 import type { Kit } from '../src/render/defineModel.ts';
 import { buildModel, modelProblems } from '../src/render/kit.ts';
 import example from '../src/example/kleiderschrank.ts';
@@ -157,5 +161,63 @@ describe('Aufstellen', () => {
     expect((await tool('list_assets')).assets).toEqual([]);
     expect(placed().name).toBe('Regal');
     expect((await failure(tool('place_asset', { asset: 'regal', wall: 'a.w3' }))).hint).toContain('get_asset_guide');
+  });
+});
+
+describe('Möbelumrisse', () => {
+  const cabinet = `export { default } from ${JSON.stringify(path.join(SRC, 'models/rauch-eckschrank-sonoma.ts'))};`;
+
+  it('zeichnet den gedrehten Eckschrank mit schräger Front im Plan und im SVG', async () => {
+    await put('ecke.ts', cabinet);
+    const shape = (await tool('list_assets')).assets[0].footprint;
+    expect(shape.points).toHaveLength(5);
+    await tool('place_asset', { asset: 'ecke', room: 'a', at: [2, 1.5], rotation: 90 });
+    expect((await tool('get_scene')).rooms[0].furniture[0].footprint).toEqual(shape);
+    const { outline, front, label } = planGeometry(store.project).furniture[0];
+    expect(outline.map((p) => p.map((v) => round(v)))).toEqual([[1.544, 1.043], [1.544, 1.957], [2.456, 1.957], [2.456, 1.435], [2.066, 1.043]]);
+    expect(cross(sub(front[1], front[0]), sub(outline[4], outline[3]))).toBeCloseTo(0, 8);
+    expect([...front, label.at].every((p) => pointInPolygon(p, outline))).toBe(true);
+    const svg = floorplanSvg(store.project);
+    expect(svg).toContain(svgPath(outline));
+    expect(svg).toContain(svgPath(front, false));
+  });
+
+  it('hält die ausgesparte Ecke bei Markierungen und Kollisionen frei', async () => {
+    await put('ecke.ts', cabinet);
+    await tool('place_asset', { asset: 'ecke', room: 'a', at: [2, 1.5], rotation: 90 });
+    const project = store.project, room = project.rooms[0];
+    expect(spotInPlan(project, [2.38, 1.12], 0.01)?.height).toBe(0);
+    expect(spotInPlan(project, [2, 1.5], 0.01)?.height).toBe(2.12);
+    expect(furnitureAt(room, [2.38, 1.12], 1, 0.02)).toBe(false);
+    expect(furnitureAt(room, [2.38, 1.12], 1, 0.2)).toBe(true);
+    const testRoom = structuredClone(room);
+    testRoom.furniture.push({ ...placed(), id: 'a.probe', footprint: undefined, size: [0.1, 0.1, 0.1], position: [2.38, 1.12] });
+    expect(furnitureWarnings(project, testRoom)).toEqual([]);
+    testRoom.furniture[1].position = [2.26, 1.24];
+    expect(furnitureWarnings(project, testRoom).join()).toContain('überschneiden');
+  });
+
+  it('aktualisiert die Kontur bei neuen Maßen und beim Wechsel zurück zum Rechteck', async () => {
+    const withShape = shelf().replace('  build(', '  footprint: ({ width: w }) => ({ points: [[-w/2,0],[w/2,0],[w/2,0.3],[0,0.3],[-w/2,0.2]], frontEdge: 3 }), build(');
+    await put('regal.ts', shelf());
+    await tool('place_asset', { asset: 'regal', wall: 'a.w2' });
+    const position = placed().position;
+    await put('regal.ts', withShape);
+    await tool('list_assets');
+    expect(placed().position).toEqual(position);
+    expect(placed().footprint?.points[0]).toEqual([-0.4, 0]);
+    await tool('update_furniture', { furniture: 'a.regal', params: { width: 1.2 } });
+    expect(placed().footprint?.points[0]).toEqual([-0.6, 0]);
+    await put('regal.ts', shelf());
+    await tool('list_assets');
+    expect(placed().footprint).toBeUndefined();
+    expect(planGeometry(store.project).furniture[0].outline).toHaveLength(4);
+  });
+
+  it('meldet ungültige Frontkanten, konkave und zu große Umrisse', async () => {
+    await put('regal.ts', shelf().replace('  build(', '  footprint: () => ({ points: [[0,0],[0.2,0],[0,0.2]], frontEdge: 3 }), build('));
+    expect((await tool('list_assets')).broken[0].problems.join()).toContain('frontEdge');
+    expect(footprintProblem({ points: [[0, 0], [1, 0], [0.3, 0.3], [0, 1]], frontEdge: 0 }, [2, 1, 1])).toContain('konvex');
+    expect(footprintProblem({ points: [[0, 0], [1, 0], [0, 1]], frontEdge: 0 }, [1, 1, 1])).toContain('size');
   });
 });

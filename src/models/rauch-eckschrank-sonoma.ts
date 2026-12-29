@@ -1,8 +1,10 @@
 import { defineModel } from '../render/defineModel.ts';
+import type { Vec2 } from '../../shared/model.ts';
 
 // Stellmaße und kurze Seiten laut Maßskizze, Frontdetails nach Produktfoto.
 const W = 0.914, D = 0.912, H = 2.12, SIDE = 0.522;
 const T = 0.016, BASE = 0.065, GAP = 0.003;
+const outline: Vec2[] = [[-W / 2, 0], [W / 2, 0], [W / 2, D], [W / 2 - SIDE, D], [-W / 2, SIDE]];
 
 export default defineModel({
   name: 'Rauch Eckschrank Sonoma Eiche',
@@ -12,6 +14,7 @@ export default defineModel({
     hinge: { label: 'Türanschlag', default: 'left', options: { left: 'links', right: 'rechts' } },
   },
   size: () => [W, D, H],
+  footprint: () => ({ points: outline, frontEdge: 3 }),
   build({ wood, material, box, group, extrude }, { hinge }) {
     const oak = wood('#c5ab8a', 0.53);
     const mirror = material({ color: '#f3f5f4', metalness: 1, roughness: 0.025 });
@@ -30,7 +33,7 @@ export default defineModel({
       ];
       extrude(oak, side.map(([a, b]) => [a - x, b]), T, H, { grain: 'z' });
       extrude(oak, side.map(([a, b]) => [x - b, D - a]), T, H, { grain: 'z' });
-      extrude(oak, [[-x, 0], [x, 0], [x, D], [x - SIDE, D], [-x, SIDE]], 0, T);
+      extrude(oak, outline, 0, T);
     });
 
     // Lokaler Ursprung in der Mitte der schrägen Vorderkante.

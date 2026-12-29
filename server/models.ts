@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AssetInfo, FurnitureModel } from '../shared/assets.ts';
 import { CommandError } from '../shared/commands.ts';
-import { resolveParams, validSize, type ParamValues } from '../shared/models.ts';
+import { footprintProblem, resolveParams, validSize, type ParamSpecs, type ParamValues, type Resolved } from '../shared/models.ts';
 import type { Model } from '../src/render/defineModel.ts';
 
 const FILE = /^([a-z0-9][a-z0-9-]{0,39})\.ts$/;
@@ -41,7 +41,7 @@ export class Models {
     return [...this.entries].flatMap(([id, e]) => {
       if (!e.good) return [];
       const { name, description, source, params } = e.good.model;
-      return [{ id, version: e.good.version, name, description, source, params, size: this.measure(e.good.model, {}) }];
+      return [{ id, version: e.good.version, name, description, source, params, ...this.measure(e.good.model, resolveParams(params)) }];
     });
   }
 
@@ -52,18 +52,22 @@ export class Models {
     const { model, version } = good, all = resolveParams(model.params, params, lenient);
     // Nur Abweichungen merken, damit geänderte Vorgaben auch bei aufgestellten Möbeln ankommen.
     const own = Object.fromEntries(Object.keys(params).filter((k) => Object.hasOwn(model.params, k) && all[k] === params[k]).map((k) => [k, all[k]]));
-    return { asset: id, version, name: model.name, size: this.measure(model, own), ...(Object.keys(own).length ? { params: own } : {}) };
+    return { asset: id, version, name: model.name, ...this.measure(model, all), ...(Object.keys(own).length ? { params: own } : {}) };
   }
 
-  private measure(model: Model, params: ParamValues): [number, number, number] {
-    let size: unknown;
+  private measure(model: Model, params: Resolved<ParamSpecs>): Pick<FurnitureModel, 'size' | 'footprint'> {
+    let size, footprint;
     try {
-      size = model.size(resolveParams(model.params, params, true));
+      size = model.size(params);
+      footprint = model.footprint?.(params);
     } catch (e) {
       throw new CommandError('invalid_params', `Diese Werte passen nicht zusammen: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!validSize(size)) throw new CommandError('invalid_params', 'Mit diesen Werten ergeben sich keine gültigen Maße.');
-    return size;
+    if (!model.footprint) return { size };
+    const problem = footprintProblem(footprint, size);
+    if (problem) throw new CommandError('invalid_params', problem);
+    return { size, footprint };
   }
 
   /** Liest geänderte Dateien neu ein. true, wenn sich etwas geändert hat. Billig, solange nichts geändert wurde. */

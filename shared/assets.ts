@@ -1,4 +1,4 @@
-import type { Furniture, Vec3 } from './model.ts';
+import type { Footprint, Furniture, Vec3 } from './model.ts';
 import type { ParamSpecs, ParamValue, ParamValues } from './models.ts';
 
 /** Modell im Möbelkatalog, unabhängig davon, ob es als Code oder als GLB-Datei vorliegt. */
@@ -10,6 +10,7 @@ export interface AssetInfo {
   description: string;
   /** Breite, Tiefe, Höhe in Metern, bei einstellbaren Modellen mit den Vorgaben. */
   size: Vec3;
+  footprint?: Footprint;
   /** Woher Maße und Aussehen stammen, z. B. Aufmaß, Fotos oder Produktseite. */
   source: string;
   /** Einstellbare Werte, nur bei Modellen als Code. */
@@ -27,7 +28,7 @@ export interface AssetMeta extends Omit<AssetInfo, 'params'> {
   created: string;
 }
 
-export type FurnitureModel = Pick<Furniture, 'asset' | 'version' | 'name' | 'size' | 'params'>;
+export type FurnitureModel = Pick<Furniture, 'asset' | 'version' | 'name' | 'size' | 'params' | 'footprint'>;
 export interface AssetChoice {
   version?: number;
   /** Neue Werte. null stellt die Vorgabe wieder her. */
