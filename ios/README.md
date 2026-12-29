@@ -26,6 +26,10 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 
 Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogene Wände werden gerade.
 
+### Raum löschen
+
+Im geöffneten Raum oben auf den Papierkorb tippen oder in der Raumliste nach links wischen und **Löschen** wählen. Erst nach Bestätigung mit **Raum löschen** entfernt die App den Scan samt Lasermaßen und Punktwolke vom Gerät. Bereits in den Raumplaner importierte Räume bleiben erhalten.
+
 ### Punktwolke
 
 RoomPlan kennt nur Wände, Türen, Fenster und einige Möbel. Halbhohe Vorsprünge wie eine Vorwand am WC fehlen ihm. Die App zeichnet deshalb beim Scan auch die Messpunkte des LiDAR auf und sucht darin selbst danach. Gefundene Vorsprünge erscheinen im Grundriss, lassen sich nachmessen und gehen mit an den Raumplaner. Auch ein Schrank an der Wand kann als Vorsprung gelten, dann den Schalter **In den Raumplaner übernehmen** ausstellen. Damit Vorsprünge gut erfasst sind, langsam aus 1 bis 2 m Abstand von vorn, von oben und von den Seiten darüberschwenken.

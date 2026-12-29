@@ -11,6 +11,7 @@ struct RoomDetail: View {
     @Environment(RoomStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @State var record: ScanRecord
+    let onDelete: (ScanRecord) -> Void
     @FocusState private var focus: Field?
     @State private var deletingCloud = false
     @State private var cloud: (url: URL, bytes: Int)?
@@ -90,9 +91,12 @@ struct RoomDetail: View {
         .navigationTitle(record.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
                 // Erst das Eingabefeld verlassen, damit der letzte Wert mitgeht.
-                if focus == nil { shareMenu } else { Button("Fertig") { focus = nil } }
+                if focus == nil {
+                    Button("Raum löschen", systemImage: "trash", role: .destructive) { onDelete(record) }
+                    shareMenu
+                } else { Button("Fertig") { focus = nil } }
             }
         }
         .onAppear { cloud = store.cloud(of: record) }

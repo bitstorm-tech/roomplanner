@@ -30,12 +30,16 @@ final class RoomStore {
         save(record)
     }
 
-    func delete(_ record: ScanRecord) {
+    func delete(_ record: ScanRecord) -> Bool {
         do {
-            guard deleteCloud(of: record) else { return }
+            guard deleteCloud(of: record) else { return false }
             try FileManager.default.removeItem(at: file(record))
             records.removeAll { $0.id == record.id }
-        } catch { self.error = "„\(record.name)“ ließ sich nicht löschen: \(error.localizedDescription)" }
+            return true
+        } catch {
+            self.error = "„\(record.name)“ ließ sich nicht löschen: \(error.localizedDescription)"
+            return false
+        }
     }
 
     // MARK: Punktwolke
