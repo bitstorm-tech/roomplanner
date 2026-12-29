@@ -185,12 +185,13 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
         height: z.int().min(128).max(2160).default(800),
         quality: z.enum(['draft', 'photo', 'final']).default('photo'),
         samples: z.int().min(1).max(5000).optional().describe('Strahlen je Pixel, überschreibt quality.'),
+        furniture: z.boolean().default(true).describe('false zeigt den nackten Raum ohne Möbel.'),
       }),
       readOnly: true,
-      run: async ({ width, height, quality, samples, ...spec }) => {
+      run: async ({ width, height, quality, samples, furniture, ...spec }) => {
         const pose = resolveView(store.project, { ...(spec as ViewSpec), aspect: width / height });
         const n = samples ?? QUALITY[quality as keyof typeof QUALITY];
-        const image = await clients.render({ pose, width, height, samples: n, cutaway: !pose.inside });
+        const image = await clients.render({ pose, width, height, samples: n, cutaway: !pose.inside, furniture });
         return { data: { revision: store.project.revision, camera: pose, samples: n }, image };
       },
     },

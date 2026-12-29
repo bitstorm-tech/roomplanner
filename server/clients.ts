@@ -8,6 +8,8 @@ export interface RenderJob {
   height: number;
   samples: number;
   cutaway: boolean;
+  /** false: nackter Raum ohne Möbel. */
+  furniture: boolean;
 }
 
 interface Client {

@@ -81,7 +81,7 @@ export interface RenderStatus {
   remaining?: number;
 }
 
-export interface Job { id: string; pose: CameraPose; width: number; height: number; samples: number; cutaway: boolean }
+export interface Job { id: string; pose: CameraPose; width: number; height: number; samples: number; cutaway: boolean; furniture: boolean }
 
 /** Alles, was gebaut werden muss. Markierungen liegen nur über dem Bild. */
 const shape = (p: Project) => JSON.stringify(p.rooms.map(({ markers, ...room }) => room));
@@ -97,6 +97,8 @@ export class Engine {
   /** Bemaßung eingeschaltet: Ein Klick mit dem Fadenkreuz gibt die Maus frei, um Maße einzugeben. */
   measuring = true;
   onMark: (spot: MarkerSpot | null) => void = () => {};
+  /** Nackter Raum: Möbel sind ausgeblendet und lassen sich nicht anklicken. */
+  private bare = false;
   private views = new Set<() => void>();
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
   onMissing: (names: string[]) => void = () => {};
@@ -322,6 +324,13 @@ export class Engine {
     });
   }
 
+  /** Blendet alle Möbel aus oder wieder ein. Auch ihr Schatten und ihr Einfluss auf das Licht verschwinden. */
+  setBare(on: boolean) {
+    if (this.bare === on) return;
+    this.bare = on;
+    this.invalidate();
+  }
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.queue.catch(() => {}).then(fn);
     this.queue = run;
@@ -378,12 +387,13 @@ export class Engine {
     return changed;
   }
 
-  /** Schaltet Sichtbarkeiten für Innen- oder Modellansicht und für Echtzeit oder Path-Tracing. */
-  private arrange(inside: boolean, traced: boolean) {
+  /** Schaltet Sichtbarkeiten für Innen- oder Modellansicht, für Echtzeit oder Path-Tracing und für den nackten Raum. */
+  private arrange(inside: boolean, traced: boolean, bare = this.bare) {
     const b = this.built, s = this.scene;
     if (!b || !this.sky) return;
     for (const o of b.ceilings) o.visible = inside;
     b.ground.visible = !inside;
+    for (const o of b.furniture) o.visible = !bare;
     for (const o of b.tracedOnly) o.visible = traced;
     for (const o of b.rasterOnly) o.visible = !traced;
     this.sun.visible = !traced && this.sun.intensity > 1e-4;
@@ -427,12 +437,12 @@ export class Engine {
     old?.dispose();
   }
 
-  private async loadTracer(inside: boolean, camera: THREE.PerspectiveCamera) {
+  private async loadTracer(inside: boolean, camera: THREE.PerspectiveCamera, bare = this.bare) {
     // Immer nur ein Ladevorgang: Ein zweiter würde den ersten abbrechen und einen falschen Zustand hinterlassen.
     await this.settle();
     const epoch = this.epoch;
     this.ptState = 'stale';
-    this.arrange(inside, true);
+    this.arrange(inside, true, bare);
     this.scene.updateMatrixWorld(true);
     this.loading = this.pt.setScene(this.scene, camera);
     try {
@@ -720,7 +730,7 @@ export class Engine {
     if (!this.built) return null;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(screen, this.camera);
-    const h = ray.intersectObject(this.built.root, true).find((x) => x.object.userData.room && (x.object.visible || x.object.userData.opening || x.object.userData.furniture));
+    const h = ray.intersectObject(this.built.root, true).find((x) => x.object.userData.room && !(this.bare && x.object.userData.furniture) && (x.object.visible || x.object.userData.opening || x.object.userData.furniture));
     if (!h) return null;
     const { room, wall, opening, furniture, part } = h.object.userData as Surface;
     return { room, wall, opening, furniture, part, at: [h.point.x, -h.point.z, h.point.y] };
@@ -761,7 +771,7 @@ export class Engine {
         const camera = new THREE.PerspectiveCamera(50, job.width / job.height, 0.03, 400);
         applyPose(camera, job.pose);
         this.pt.setSize(job.width, job.height);
-        await this.loadTracer(!job.cutaway, camera);
+        await this.loadTracer(!job.cutaway, camera, !job.furniture);
         this.pt.maxSamples = job.samples;
         this.pt.reset();
         while (!this.pt.complete) {

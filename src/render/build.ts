@@ -20,6 +20,8 @@ export interface BuiltScene {
   tracedOnly: THREE.Object3D[];
   /** Lichter, die nur das Echtzeitbild braucht. */
   rasterOnly: THREE.Object3D[];
+  /** Aufgestellte Möbel, je Stück eine Gruppe. */
+  furniture: THREE.Object3D[];
   /** Namen von Möbeln, deren Modell sich nicht laden ließ. */
   missing: string[];
   dispose(): void;
@@ -30,7 +32,7 @@ const CASING = 0.045, LINING = 0.022;
 export async function buildScene(p: Project): Promise<BuiltScene> {
   const root = new THREE.Group();
   const out: BuiltScene = {
-    root, ceilings: [], ground: new THREE.Group(), tracedOnly: [], rasterOnly: [], missing: [],
+    root, ceilings: [], ground: new THREE.Group(), tracedOnly: [], rasterOnly: [], furniture: [], missing: [],
     dispose() { root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.sharedGeometry) m.geometry.dispose(); (o as THREE.Light).isLight && (o as any).dispose?.(); }); root.removeFromParent(); },
   };
   for (const room of p.rooms) root.add(await buildRoom(p, room, out));
@@ -120,6 +122,7 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     try {
       const { group: piece, glass: panes } = await buildFurniture(f, { room: room.id, furniture: f.id });
       group.add(piece);
+      out.furniture.push(piece);
       out.tracedOnly.push(...panes);
     } catch (e) {
       // Ein fehlendes Modell darf den Rest der Wohnung nicht verschwinden lassen.

@@ -78,6 +78,10 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 **Bemaßung (B)** schaltet die Maße ein und aus, auch mit der Taste `B` beim Umsehen. Ausgeschaltet wählt ein Klick die Fläche nur aus, die Maus bleibt eingefangen.
 
+## Nackter Raum
+
+**Nackter Raum (N)** blendet alle Möbel aus und wieder ein, auch mit der Taste `N` beim Umsehen: in der 3D-Ansicht, im Grundriss und auf Fotos, samt ihrem Schatten. Gelöscht wird dabei nichts. Türen, Fenster, Deckenlampe und Markierungen bleiben sichtbar. Wer ein Möbel in der Liste wählt oder neu aufstellt, blendet alle wieder ein. Agenten rendern mit `render_view` und `furniture: false` ohne Möbel, unabhängig vom Schalter in der App.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.
