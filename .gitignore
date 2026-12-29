@@ -30,6 +30,9 @@ data/
 .idea/
 .vscode/
 
+# Git-Worktrees der Agents
+/.worktrees/
+
 # Betriebssystem
 .DS_Store
 Thumbs.db
