@@ -5,8 +5,9 @@ import { OIDNDenoiser, TRANSMISSIVE_BACKGROUND_ENVIRONMENT, WebGPUPathTracer } f
 import { initUNetFromURL } from 'oidn-webgpu';
 import weightsUrl from 'oidn-weights/rt_hdr_alb_nrm.tza?url';
 import type { CameraPose } from '../../shared/camera.ts';
-import type { Marker, Project, Room } from '../../shared/model.ts';
+import type { Marker, Project, Room, Vec3 } from '../../shared/model.ts';
 import { bounds, outerCorners, pointInPolygon, sunPosition } from '../../shared/geometry.ts';
+import type { Surface } from '../../shared/dimensions.ts';
 import { spotFromHit, type MarkerSpot } from '../../shared/markers.ts';
 import { applyPose, ViewControls } from './controls.ts';
 import { buildScene, toWorld, type BuiltScene } from './build.ts';
@@ -89,12 +90,12 @@ const newShot = (stages: number): Shot => ({ stages, running: true, start: perfo
 
 export class Engine {
   onStatus: (s: RenderStatus) => void = () => {};
-  onPick: (hit: { room?: string; wall?: string; opening?: string; furniture?: string } | null) => void = () => {};
+  /** aimed: mit dem Fadenkreuz getroffen. Die Maus ist dann wieder frei, um Werte einzugeben. */
+  onPick: (hit: Surface | null, aimed: boolean) => void = () => {};
   /** Der nächste Klick setzt eine Markierung, statt auszuwählen. */
   marking = false;
   onMark: (spot: MarkerSpot | null) => void = () => {};
-  /** Blick, Bildgröße oder Szene haben sich geändert. */
-  onView: () => void = () => {};
+  private views = new Set<() => void>();
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
   onMissing: (names: string[]) => void = () => {};
   onPhotoError: (message: string) => void = () => {};
@@ -483,7 +484,7 @@ export class Engine {
       r.setRenderTarget(null);
       this.rasterStale = false;
       void this.autoExpose('live');
-      this.onView();
+      for (const f of this.views) f();
     }
 
     if (this.shot?.running) this.trace(inside, this.shot);
@@ -650,7 +651,8 @@ export class Engine {
     this.rasterStale = true;
   }
 
-  get inside() { return this.controls.inside; }
+  /** Vor dem ersten Laden gibt es noch keine Steuerung. */
+  get inside() { return this.controls?.inside ?? false; }
 
   /** Aktueller Blick in Projektkoordinaten. */
   get pose(): CameraPose {
@@ -668,8 +670,8 @@ export class Engine {
     const c = this.camera, el = this.renderer?.domElement;
     if (!el || !this.built) return null;
     if (this.controls.inside) {
-      const at: [number, number] = [c.position.x, -c.position.z], here = this.project?.rooms.find((r) => pointInPolygon(at, r.points));
-      if (here && here.id !== room.id) return null;
+      const here = this.here;
+      if (here && here !== room.id) return null;
     }
     const v = new THREE.Vector3(...toWorld(m.position, m.height)).applyMatrix4(c.matrixWorldInverse);
     if (v.z > -c.near) return null;
@@ -677,23 +679,68 @@ export class Engine {
     return { x: ((v.x + 1) / 2) * el.clientWidth, y: ((1 - v.y) / 2) * el.clientHeight };
   }
 
+  /** Meldet, wenn sich Blick, Bildgröße oder Szene geändert haben. Liefert die Abmeldung. */
+  watch(f: () => void): () => void {
+    this.views.add(f);
+    return () => { this.views.delete(f); };
+  }
+
+  /** Fängt die Maus wieder ein, um sich weiter umzusehen. */
+  capture() {
+    this.focus();
+    this.controls.capture();
+  }
+
+  focus() { this.renderer.domElement.focus(); }
+
+  /** Raum, in dem die Kamera steht. */
+  get here(): string | undefined {
+    const c = this.camera.position;
+    return this.project?.rooms.find((r) => pointInPolygon([c.x, -c.z], r.points))?.id;
+  }
+
+  /** Strecke im Raum als Linie im Bild, oder null, wenn sie ganz hinter der Kamera liegt. */
+  segment(from: Vec3, to: Vec3): [number, number, number, number] | null {
+    const c = this.camera, el = this.renderer?.domElement;
+    if (!el || !this.built) return null;
+    const [a, b] = [from, to].map((p) => new THREE.Vector3(...toWorld([p[0], p[1]], p[2])).applyMatrix4(c.matrixWorldInverse)), near = -c.near * 2;
+    if (a.z > near && b.z > near) return null;
+    if (a.z > near) a.lerp(b, (near - a.z) / (b.z - a.z));
+    else if (b.z > near) b.lerp(a, (near - b.z) / (a.z - b.z));
+    const flat = (v: THREE.Vector3) => { v.applyMatrix4(c.projectionMatrix); return [((v.x + 1) / 2) * el.clientWidth, ((1 - v.y) / 2) * el.clientHeight] as const; };
+    return [...flat(a), ...flat(b)];
+  }
+
+  /** Fläche unter dem Fadenkreuz in der Bildmitte. */
+  aim(): Surface | null { return this.hit(new THREE.Vector2()); }
+
+  private hit(screen: THREE.Vector2): Surface | null {
+    if (!this.built) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(screen, this.camera);
+    const h = ray.intersectObject(this.built.root, true).find((x) => x.object.userData.room && (x.object.visible || x.object.userData.opening || x.object.userData.furniture));
+    if (!h) return null;
+    const { room, wall, opening, furniture, part } = h.object.userData as Surface;
+    return { room, wall, opening, furniture, part, at: [h.point.x, -h.point.z, h.point.y] };
+  }
+
   private picking(el: HTMLElement) {
     let down: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; el.focus(); });
     el.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || !this.built) return;
-      const b = el.getBoundingClientRect(), ray = new THREE.Raycaster();
+      const b = el.getBoundingClientRect(), aimed = this.controls.locked;
       // Bei eingefangener Maus zählt das Fadenkreuz in der Bildmitte.
-      ray.setFromCamera(this.controls.locked ? new THREE.Vector2() : new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
-      const hit = ray.intersectObject(this.built.root, true).find((h) => h.object.userData.room && (h.object.visible || h.object.userData.opening || h.object.userData.furniture));
+      const hit = aimed ? this.aim() : this.hit(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2));
       if (this.marking && e.button === 0) {
         // Eine eingefangene Maus freigeben, damit sich die Notiz gleich eintippen lässt.
         this.controls.release();
-        this.onMark(hit && this.project ? spotFromHit(this.project, hit.object.userData, [hit.point.x, -hit.point.z], hit.point.y) : null);
+        this.onMark(hit && this.project ? spotFromHit(this.project, hit, [hit.at![0], hit.at![1]], hit.at![2]) : null);
         return;
       }
-      this.onPick(hit ? (hit.object.userData as { room: string; wall?: string; opening?: string; furniture?: string }) : null);
-      if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
+      this.onPick(hit, aimed);
+      if (aimed && hit) this.controls.release();
+      else if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
     });
   }
 

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Vec2 } from '../../shared/model.ts';
 import { arcPath, flip, formatM, path, planGeometry } from '../../shared/floorplan.ts';
 import { bounds, dot, sub, wallFrame, wallIndex } from '../../shared/geometry.ts';
+import type { Surface } from '../../shared/dimensions.ts';
 import { placeAtWall } from '../../shared/furniture.ts';
 import { dragMarker, spotInPlan, type MarkerSpot } from '../../shared/markers.ts';
 import { execute, getFurniture, getMarker, getOpening, getWall, type CommandCall } from '../../shared/commands.ts';
 
-export interface Selection { room?: string; wall?: string; opening?: string; furniture?: string; marker?: string }
+/** edit: mit dem Fadenkreuz angeklickt, das erste Maß soll sich gleich eintippen lassen. */
+export interface Selection extends Surface { edit?: boolean }
 interface View { x: number; y: number; w: number; h: number }
 type Drag = { kind: 'pan'; start: Vec2; view: View } | { kind: 'wall' | 'opening' | 'furniture' | 'marker'; id: string; start: Vec2; call: CommandCall | null };
 

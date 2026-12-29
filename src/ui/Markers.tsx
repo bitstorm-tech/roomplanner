@@ -18,9 +18,8 @@ export function Markers({ engine, project, selection, onSelect }: { engine: Engi
           if (at) el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
         }
     };
-    engine.onView = place;
     place();
-    return () => { engine.onView = () => {}; };
+    return engine.watch(place);
   }, [engine, project]);
   return (
     <div className="markers">

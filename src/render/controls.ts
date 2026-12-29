@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { CameraPose } from '../../shared/camera.ts';
 import type { Project, Vec2 } from '../../shared/model.ts';
-import { ceilingHeightAt, distanceToSegment, pointInPolygon } from '../../shared/geometry.ts';
+import { ceilingHeightAt, distanceToSegment, interiorPoint, pointInPolygon } from '../../shared/geometry.ts';
 import { toWorld } from './build.ts';
 
 /** Drehung je Mauszähler bei eingefangener Maus, im Bogenmaß. */
@@ -49,8 +49,23 @@ export class ViewControls {
   }
 
   setProject(p: Project) {
+    const before = this.project;
     this.project = p;
     if (!p.rooms.length) this.release();
+    else if (this.inside && before) this.stayInside(before);
+  }
+
+  /** Rückt eine Wand über den Standpunkt hinweg oder dicht heran, weicht die Kamera zur Raummitte aus. */
+  private stayInside(before: Project) {
+    const c = this.camera.position, at: Vec2 = [c.x, -c.z], was = before.rooms.find((r) => pointInPolygon(at, r.points)), room = this.project!.rooms.find((r) => r.id === was?.id);
+    if (!was || !room || (JSON.stringify([was.points, was.height, was.slopes]) === JSON.stringify([room.points, room.height, room.slopes]))) return;
+    const middle = interiorPoint(room.points);
+    for (let k = 0; k <= 1; k += 0.05) {
+      const q: Vec2 = [at[0] + (middle[0] - at[0]) * k, at[1] + (middle[1] - at[1]) * k];
+      if (!pointInPolygon(q, room.points) || !this.free(q)) continue;
+      c.set(q[0], Math.max(0.5, Math.min(c.y, this.headroom(q))), -q[1]);
+      return;
+    }
   }
 
   /** Maus eingefangen: umsehen ohne gedrückte Taste. */

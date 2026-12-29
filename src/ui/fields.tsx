@@ -2,30 +2,42 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 const show = (v: number, digits: number) => v.toFixed(digits).replace('.', ',');
 
+/** Eingabe einer Zahl mit Komma. commit liefert false, wenn der Wert ungültig ist oder abgelehnt wurde. */
+export function useNumber({ value, format, step = 0.01, min, max, onCommit }: { value: number; format: (v: number) => string; step?: number; min?: number; max?: number; onCommit: (v: number) => unknown }) {
+  const [text, setText] = useState(format(value)), raw = useRef(text), sent = useRef<string | null>(null);
+  const set = (t: string) => { raw.current = t; setText(t); };
+  useEffect(() => { sent.current = null; set(format(value)); }, [value]);
+  const commit = async (): Promise<boolean> => {
+    const v = Number(raw.current.replace(',', '.').trim());
+    if (!Number.isFinite(v) || raw.current.trim() === '') { set(format(value)); return false; }
+    const c = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v)), shown = format(c);
+    set(shown);
+    // Eingabetaste und anschließendes Verlassen sollen nicht zweimal speichern.
+    if (Math.abs(c - value) <= 1e-6 || shown === format(value) || shown === sent.current) return true;
+    sent.current = shown;
+    // null heißt abgelehnt: wieder den gültigen Wert zeigen.
+    if ((await onCommit(c)) !== null) return true;
+    sent.current = null;
+    set(format(value));
+    return false;
+  };
+  const reset = () => set(format(value)), nudge = (e: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    set(format((Number(raw.current.replace(',', '.')) || 0) + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1)));
+  };
+  return { text, set, commit, reset, nudge };
+}
+
 /** Zahlenfeld mit Komma. Übernimmt bei Eingabetaste oder Verlassen. */
 export function Num({ label, value, unit = 'm', digits = 2, step = 0.01, min, max, onCommit }: { label: string; value: number; unit?: string; digits?: number; step?: number; min?: number; max?: number; onCommit: (v: number) => unknown }) {
-  const id = useId(), [text, setText] = useState(show(value, digits));
-  useEffect(() => setText(show(value, digits)), [value, digits]);
-  const commit = (raw = text) => {
-    const v = Number(raw.replace(',', '.').trim());
-    if (!Number.isFinite(v) || raw.trim() === '') return setText(show(value, digits));
-    const c = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
-    setText(show(c, digits));
-    if (Math.abs(c - value) > 1e-6 && show(c, digits) !== show(value, digits)) {
-      // null heißt abgelehnt: wieder den gültigen Wert zeigen.
-      void Promise.resolve(onCommit(c)).then((r) => { if (r === null) setText(show(value, digits)); });
-    }
-  };
+  const id = useId(), n = useNumber({ value, format: (v) => show(v, digits), step, min, max, onCommit });
   return (
     <label className="field" htmlFor={id}>
       <span>{label}</span>
       <span className="num">
-        <input id={id} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => commit()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit();
-            if (e.key === 'Escape') setText(show(value, digits));
-            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const k = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1); setText(show((Number(text.replace(',', '.')) || 0) + k, digits)); }
-          }} />
+        <input id={id} inputMode="decimal" value={n.text} onChange={(e) => n.set(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => void n.commit()}
+          onKeyDown={(e) => { if (e.key === 'Enter') void n.commit(); if (e.key === 'Escape') n.reset(); n.nudge(e); }} />
         <i>{unit}</i>
       </span>
     </label>

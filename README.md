@@ -66,6 +66,16 @@ Mit **Markierung setzen** (Taste `M`) zeigst du einem Agenten, wo etwas hinsoll:
 
 Markierungen sind je Raum nummeriert, lassen sich im Grundriss ziehen und erscheinen auf keinem Foto. Agenten finden sie in `get_scene` unter `markers` und stellen mit `place_asset` und `marker` genau dort auf: an der Wand mittig auf der Markierung, an der Decke darunter, sonst darauf. Eine erledigte Markierung verschwindet, `undo` holt sie zurück. Verwaltet werden sie mit `add_marker`, `update_marker` und `delete_marker`.
 
+## Maße in der 3D-Ansicht
+
+In der Raumansicht zeigt die Fläche unter dem Punkt in der Bildmitte ihre Maße: Wand (Länge, Höhe), Boden und Decke (Länge, Breite, Raumhöhe), Tür und Fenster (Breite, Höhe, Abstände, Brüstung). Unter Dachschrägen gilt die Höhe an genau dieser Stelle.
+
+1. Fläche anschauen und klicken. Die Maus wird frei, das erste Maß steht zum Überschreiben bereit.
+2. Wert eintippen, mit Tab zum nächsten Maß.
+3. Die Eingabetaste übernimmt und kehrt zum Umsehen zurück, Esc verwirft.
+
+Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer durch den Raum ist das die Wand, die der angeschauten Stelle näher liegt. In der Modellansicht genügt ein Klick auf die Fläche.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.

@@ -23,7 +23,7 @@ export function PhotoPanel({ s, inside, locked, eyeHeight, estimate, onStart, on
     );
   }
   const reached = s.phase === 'done' ? (s.stage ?? 0) : 0;
-  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: auswählen · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
+  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: Maße ändern · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
   return (
     <div className="status">
       <div className="line"><b>{reached ? `Foto fertig (Stufe ${reached} von ${STAGES.length})` : 'Echtzeitbild'}</b><i>{help}</i></div>

@@ -5,6 +5,7 @@ import { signedArea, sunPosition } from '../../shared/geometry.ts';
 import { markerNumber, type MarkerSpot } from '../../shared/markers.ts';
 import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
+import { Dimensions } from './Dimensions.tsx';
 import { EyeHeight } from './EyeHeight.tsx';
 import { Inspector } from './Inspector.tsx';
 import { Markers } from './Markers.tsx';
@@ -47,7 +48,7 @@ export function App() {
     if (import.meta.env.DEV) Object.assign(window, { engine: e });
     e.onStatus = setStatus;
     e.onLock = (on) => { unlockedAt.current = on ? Infinity : performance.now(); setLocked(on); };
-    e.onPick = (h) => setSelection(h?.furniture ? { room: h.room, furniture: h.furniture } : h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
+    e.onPick = (h, edit) => setSelection(h?.furniture ? { room: h.room, furniture: h.furniture } : h?.opening ? { room: h.room, opening: h.opening, at: h.at, edit } : h?.wall ? { room: h.room, wall: h.wall, at: h.at, edit } : h?.room ? { room: h.room, part: h.part, at: h.at, edit } : {});
     e.onMark = (spot) => void mark(spot);
     e.onMissing = (names) => setError({ text: `Das Modell fehlt oder lässt sich nicht laden: ${names.join(', ')}` });
     e.onPhotoError = (text) => setError({ text });
@@ -149,6 +150,7 @@ export function App() {
       <main>
         <canvas ref={canvas} className={marking ? 'marking' : ''} tabIndex={0} aria-label="3D-Ansicht" />
         {mode !== 'plan' && project && engine.current && !gpuError && (status.mode === 'live' || marking) && <Markers engine={engine.current} project={project} selection={selection} onSelect={setSelection} />}
+        {mode !== 'plan' && project && engine.current && !gpuError && status.mode === 'live' && !marking && <Dimensions engine={engine.current} project={project} selection={selection} locked={locked} onCommand={(c) => run(c.command, c.args as object)} />}
         {mode === 'plan' && project && <Plan project={project} selection={selection} marking={marking} onMark={mark} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
         {project && !project.rooms.length && mode !== 'plan' && <div className="empty"><h1>Noch kein Raum</h1><p>Lege rechts den ersten Raum an oder lass einen Agenten nach deinen Maßen modellieren.</p></div>}
         {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
