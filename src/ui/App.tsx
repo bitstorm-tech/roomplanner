@@ -19,7 +19,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
-  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false);
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus');
   const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
@@ -80,7 +80,16 @@ export function App() {
     return () => { link.close(); void ready.current?.then((en) => en.dispose(), () => {}); };
   }, []);
 
-  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering', canMark = !!project?.rooms.length && !computing && (mode === 'plan' || !gpuError);
+  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering', canMark = !!project?.rooms.length && !computing && (mode === 'plan' || !gpuError), canMeasure = canMark && mode !== 'plan';
+  const toggleMeasuring = useCallback(() => {
+    setMeasuring((on) => !on);
+    // Beim Wiedereinschalten soll kein Eingabefeld den Fokus an sich ziehen.
+    setSelection((x) => (x.edit ? { ...x, edit: false } : x));
+  }, []);
+  useEffect(() => {
+    if (engine.current) engine.current.measuring = measuring;
+    localStorage.setItem('bemassung', measuring ? 'an' : 'aus');
+  }, [measuring]);
   useEffect(() => { if (engine.current) engine.current.marking = marking; }, [marking]);
 
   useEffect(() => {
@@ -88,6 +97,7 @@ export function App() {
       if ((e.target as HTMLElement).matches('input, select, textarea')) return;
       if (e.key === 'Escape' && marking) return setMarking(false);
       if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && canMark && !document.querySelector('dialog[open]')) { e.preventDefault(); setMarking((on) => !on); }
+      if (e.key.toLowerCase() === 'b' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && canMeasure && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleMeasuring(); }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void run(e.shiftKey ? 'redo' : 'undo'); }
       // Das Esc, das die eingefangene Maus freigibt, soll die Auswahl nicht aufheben.
       if (e.key === 'Escape' && e.timeStamp - unlockedAt.current > 300) setSelection({});
@@ -97,7 +107,7 @@ export function App() {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [run, selection, marking, canMark]);
+  }, [run, selection, marking, canMark, canMeasure, toggleMeasuring]);
 
   const go = (m: Mode, room = selection.room) => {
     setMode(m);
@@ -150,7 +160,7 @@ export function App() {
       <main>
         <canvas ref={canvas} className={marking ? 'marking' : ''} tabIndex={0} aria-label="3D-Ansicht" />
         {mode !== 'plan' && project && engine.current && !gpuError && (status.mode === 'live' || marking) && <Markers engine={engine.current} project={project} selection={selection} onSelect={setSelection} />}
-        {mode !== 'plan' && project && engine.current && !gpuError && status.mode === 'live' && !marking && <Dimensions engine={engine.current} project={project} selection={selection} locked={locked} onCommand={(c) => run(c.command, c.args as object)} />}
+        {mode !== 'plan' && project && engine.current && !gpuError && status.mode === 'live' && measuring && !marking && <Dimensions engine={engine.current} project={project} selection={selection} locked={locked} onCommand={(c) => run(c.command, c.args as object)} />}
         {mode === 'plan' && project && <Plan project={project} selection={selection} marking={marking} onMark={mark} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
         {project && !project.rooms.length && mode !== 'plan' && <div className="empty"><h1>Noch kein Raum</h1><p>Lege rechts den ersten Raum an oder lass einen Agenten nach deinen Maßen modellieren.</p></div>}
         {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
@@ -159,14 +169,15 @@ export function App() {
           {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} disabled={computing} onClick={() => go(m)}>{t}</button>)}
         </div>
         <div className="tools">
-          <button className="mark" aria-pressed={marking} disabled={!canMark} title="Zeigt einem Agenten, wo etwas hinsoll (Taste M)" onClick={() => setMarking(!marking)}>Markierung setzen</button>
+          <button className="mark" aria-pressed={marking} disabled={!canMark} aria-keyshortcuts="M" title="Zeigt einem Agenten, wo etwas hinsoll" onClick={() => setMarking(!marking)}>Markierung setzen (M)</button>
+          <button className="measure" aria-pressed={measuring} disabled={!canMeasure} aria-keyshortcuts="B" title={mode === 'plan' ? 'Nur in der 3D-Ansicht' : 'Zeigt die Maße der angeschauten Fläche und macht sie änderbar'} onClick={toggleMeasuring}>Bemaßung (B)</button>
           <button disabled={!snap?.history.canUndo} onClick={() => run('undo')}>Rückgängig</button>
           <button disabled={!snap?.history.canRedo} onClick={() => run('redo')}>Wiederholen</button>
           <button disabled={!project?.rooms.length || status.phase === 'job' || computing} onClick={save}>Bild speichern</button>
         </div>
         {marking && <div className="hint-bar" role="status">{mode === 'plan' ? 'Klicke im Grundriss auf die Stelle, an die etwas hinsoll.' : 'Klicke auf Boden, Wand, Decke oder ein Möbel.'} Esc bricht ab.</div>}
         </div>
-        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} eyeHeight={engine.current && <EyeHeight engine={engine.current} />} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
+        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} measuring={measuring} eyeHeight={engine.current && <EyeHeight engine={engine.current} />} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
         {locked && <div className="crosshair" aria-hidden="true" />}
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>

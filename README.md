@@ -76,6 +76,8 @@ In der Raumansicht zeigt die Fläche unter dem Punkt in der Bildmitte ihre Maße
 
 Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer durch den Raum ist das die Wand, die der angeschauten Stelle näher liegt. In der Modellansicht genügt ein Klick auf die Fläche.
 
+**Bemaßung (B)** schaltet die Maße ein und aus, auch mit der Taste `B` beim Umsehen. Ausgeschaltet wählt ein Klick die Fläche nur aus, die Maus bleibt eingefangen.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.

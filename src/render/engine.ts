@@ -90,10 +90,12 @@ const newShot = (stages: number): Shot => ({ stages, running: true, start: perfo
 
 export class Engine {
   onStatus: (s: RenderStatus) => void = () => {};
-  /** aimed: mit dem Fadenkreuz getroffen. Die Maus ist dann wieder frei, um Werte einzugeben. */
-  onPick: (hit: Surface | null, aimed: boolean) => void = () => {};
+  /** edit: bei eingeschalteter Bemaßung mit dem Fadenkreuz getroffen. Die Maus ist dann frei, um Werte einzugeben. */
+  onPick: (hit: Surface | null, edit: boolean) => void = () => {};
   /** Der nächste Klick setzt eine Markierung, statt auszuwählen. */
   marking = false;
+  /** Bemaßung eingeschaltet: Ein Klick mit dem Fadenkreuz gibt die Maus frei, um Maße einzugeben. */
+  measuring = true;
   onMark: (spot: MarkerSpot | null) => void = () => {};
   private views = new Set<() => void>();
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
@@ -738,8 +740,9 @@ export class Engine {
         this.onMark(hit && this.project ? spotFromHit(this.project, hit, [hit.at![0], hit.at![1]], hit.at![2]) : null);
         return;
       }
-      this.onPick(hit, aimed);
-      if (aimed && hit) this.controls.release();
+      const edit = aimed && !!hit && this.measuring;
+      this.onPick(hit, edit);
+      if (edit) this.controls.release();
       else if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
     });
   }

@@ -33,10 +33,10 @@ const overlap = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < 
 const ASIDE = [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2].flatMap((x) => [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((y) => [x, y])).sort((a, b) => Math.hypot(a[0] * 4, a[1]) - Math.hypot(b[0] * 4, b[1]));
 
 /** Verteilt die Schilder so auf ihre Linien, dass sie sich und die Bedienelemente nicht verdecken. */
-function arrange(lines: (Line | null)[], widths: number[], size: { w: number; h: number }, blocked: Box[], last: Map<number, number>) {
+function arrange(lines: (Line | null)[], widths: number[], size: { w: number; h: number; top: number }, blocked: Box[], last: Map<number, number>) {
   const taken = [...blocked];
   return lines.map((line, i) => {
-    const w = widths[i], area = { x: w / 2 + 6, y: 60 + H / 2, w: size.w - w - 12, h: size.h - 72 - H }, seen = line && clip(line, area);
+    const w = widths[i], area = { x: w / 2 + 6, y: size.top + H / 2, w: size.w - w - 12, h: size.h - size.top - 12 - H }, seen = line && clip(line, area);
     if (!seen) return null;
     const at = (t: number): Box => ({ x: seen[0] + (seen[2] - seen[0]) * t - w / 2, y: seen[1] + (seen[3] - seen[1]) * t - H / 2, w, h: H }), free = (b: Box) => !taken.some((o) => overlap(b, o));
     // Solange der bisherige Platz frei ist, bleibt das Schild dort und springt beim Umsehen nicht.
@@ -45,7 +45,7 @@ function arrange(lines: (Line | null)[], widths: number[], size: { w: number; h:
     if (t !== undefined) last.set(i, t);
     else {
       last.delete(i);
-      const within = (b: Box) => b.x >= 6 && b.x + w <= size.w - 6 && b.y >= 60 && b.y + H <= size.h - 12;
+      const within = (b: Box) => b.x >= 6 && b.x + w <= size.w - 6 && b.y >= size.top && b.y + H <= size.h - 12;
       box = ASIDE.map(([x, y]) => ({ ...box, x: box.x + x * w, y: box.y + y * H })).find((b) => within(b) && free(b)) ?? box;
     }
     taken.push(box);
@@ -66,7 +66,7 @@ export function Dimensions({ engine, project, selection, locked, onCommand }: { 
   const surface = locked ? engine.aim() : selection, el = box.current;
   // Eine in der Liste gewählte Öffnung kann in einem anderen Raum liegen, als die Kamera steht.
   const hidden = !surface || (!surface.at && engine.inside && engine.here !== surface.room), all = hidden ? [] : dimensionsOf(project, surface);
-  const lines = all.map((d) => engine.segment(d.from, d.to)), size = { w: el?.clientWidth ?? 0, h: el?.clientHeight ?? 0 };
+  const lines = all.map((d) => engine.segment(d.from, d.to)), size = { w: el?.clientWidth ?? 0, h: el?.clientHeight ?? 0, top: (el?.parentElement?.querySelector<HTMLElement>('.top')?.offsetHeight ?? 34) + 20 };
   const key = `${surface?.opening ?? surface?.wall ?? `${surface?.room}/${surface?.part}`}`;
   if (spots.current.key !== key) spots.current = { key, last: new Map() };
   const blocked: Box[] = [{ x: 0, y: size.h - 165, w: 418, h: 165 }, ...(locked ? [{ x: size.w / 2 - 14, y: size.h / 2 - 14, w: 28, h: 28 }] : [])];

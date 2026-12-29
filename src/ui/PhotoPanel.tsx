@@ -9,7 +9,7 @@ const about = (s: number) => (s <= 55 ? `${Math.max(1, Math.ceil(s / 5)) * 5} s`
 const rest = (s: number) => (s < 5 ? 'gleich fertig' : `noch etwa ${about(s)}`);
 
 /** Foto der aktuellen Ansicht anfordern und den Fortschritt verfolgen. */
-export function PhotoPanel({ s, inside, locked, eyeHeight, estimate, onStart, onCancel }: { s: RenderStatus; inside: boolean; locked: boolean; eyeHeight: ReactNode; estimate: (q: PhotoQuality) => number; onStart: (q: PhotoQuality) => void; onCancel: () => void }) {
+export function PhotoPanel({ s, inside, locked, measuring, eyeHeight, estimate, onStart, onCancel }: { s: RenderStatus; inside: boolean; locked: boolean; measuring: boolean; eyeHeight: ReactNode; estimate: (q: PhotoQuality) => number; onStart: (q: PhotoQuality) => void; onCancel: () => void }) {
   if (s.phase === 'job') return <div className="status"><span>Bild wird gerendert</span><progress aria-label="Fortschritt" max={s.target} value={s.samples} /></div>;
   if (s.phase === 'loading' || s.phase === 'compiling' || s.phase === 'rendering') {
     const running = s.phase === 'rendering' && s.stage;
@@ -23,7 +23,7 @@ export function PhotoPanel({ s, inside, locked, eyeHeight, estimate, onStart, on
     );
   }
   const reached = s.phase === 'done' ? (s.stage ?? 0) : 0;
-  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? 'Klick: Maße ändern · Esc: Maus freigeben' : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
+  const help = !inside ? 'Ziehen: drehen · Mausrad: Abstand' : locked ? `Klick: ${measuring ? 'Maße ändern' : 'auswählen'} · Esc: Maus freigeben` : matchMedia('(pointer: fine)').matches ? 'Klick: frei umsehen · W A S D: gehen' : 'Ziehen: umsehen';
   return (
     <div className="status">
       <div className="line"><b>{reached ? `Foto fertig (Stufe ${reached} von ${STAGES.length})` : 'Echtzeitbild'}</b><i>{help}</i></div>
