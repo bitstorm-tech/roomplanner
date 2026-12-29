@@ -4,7 +4,7 @@ import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } fr
 import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
-import { fitScan, matchOpenings, moveCamera, PHOTO_FILE, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
+import { fitScan, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
 import {
   add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
@@ -108,7 +108,7 @@ const scanFile = z.strictObject({
         camera: z.strictObject({ position: vec3, right: vec3, down: vec3, focal: pixels, center: pixels, size: pixels }).optional(),
       }),
     )
-    .max(500)
+    .max(PHOTO_LIMIT)
     .optional()
     .describe('Fotos der Oberflächen mit Lage der Kamera. Unverändert aus read_scan übernehmen.'),
 });

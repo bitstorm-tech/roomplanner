@@ -11,6 +11,7 @@ import { createTools } from '../server/tools.ts';
 import { execute, parseArgs, type CommandError } from '../shared/commands.ts';
 import { wallFrame } from '../shared/geometry.ts';
 import type { PhotoCamera, Room, Vec3 } from '../shared/model.ts';
+import { PHOTO_LIMIT } from '../shared/scan.ts';
 
 // Die Datei stammt aus der iPhone-App: "swift test" in ios/Kern schreibt sie.
 const FILE = path.join(import.meta.dir, 'beispiel.raumscan'), bytes = new Uint8Array(await fs.readFile(FILE));
@@ -123,5 +124,21 @@ describe('Raumscan mit Fotos', () => {
     expect(await code(photos.read(pack({ 'fotos.json': strToU8(JSON.stringify(list)) })))).toBe('invalid_scan');
     expect(await code(photos.image('../a.jpg'))).toBe('photo_not_found');
     expect(await code(tool('read_scan', { file: path.join(dir, 'fehlt.raumscan') }))).toBe('file_not_found');
+  });
+
+  it('lehnt Dateien ab, die mehr Platz oder Arbeit brauchen, als sie angeben', async () => {
+    // Unkomprimierter Eintrag, der im Verzeichnis am Ende der Datei eine zu kleine Größe behauptet.
+    const lie = Buffer.from(bytes), entry = lie.lastIndexOf('fotos/001.jpg') - 46;
+    expect(lie.readUInt32LE(entry)).toBe(0x02014b50);
+    expect(lie.readUInt16LE(entry + 10)).toBe(0);
+    lie.writeUInt32LE(0, entry + 24);
+    expect(await code(photos.read(new Uint8Array(lie)))).toBe('invalid_scan');
+
+    const parts = unzipSync(bytes), photo = JSON.parse(strFromU8(parts['fotos.json'])).photos[0];
+    const pack = (names: string[]) => zipSync({ 'scan.json': parts['scan.json'], 'fotos.json': strToU8(JSON.stringify({ photos: names.map((file) => ({ ...photo, file })) })), ...Object.fromEntries(names.map((n) => [`fotos/${n}`, parts['fotos/001.jpg']])) });
+    const names = Array.from({ length: PHOTO_LIMIT + 1 }, (_, i) => `${i}.jpg`);
+    expect((await photos.read(pack(names.slice(1)))).photos).toHaveLength(PHOTO_LIMIT);
+    expect(await code(photos.read(pack(names)))).toBe('invalid_scan');
+    expect(await code(photos.read(pack(['1.jpg', '1.jpg'])))).toBe('invalid_scan');
   });
 });

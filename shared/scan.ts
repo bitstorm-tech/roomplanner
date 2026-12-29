@@ -17,6 +17,8 @@ export interface Scan {
 
 /** Dateiname eines Fotos: Anfang der Prüfsumme seines Inhalts. */
 export const PHOTO_FILE = /^[0-9a-f]{24}\.jpg$/;
+/** Höchstzahl der Fotos eines Scans. Die App wählt 24 aus, dazu kommen von Hand hinzugefügte. */
+export const PHOTO_LIMIT = 500;
 
 export interface ScanFit {
   /** Ecken des Scans an ihrem Platz im Projekt, in der Reihenfolge der Datei. */
