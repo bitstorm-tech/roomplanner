@@ -155,6 +155,16 @@ describe('Licht und Kamera', () => {
       expect(ceilingHeightAt(p.rooms[0], [x, y])).toBeGreaterThan(z + 0.1);
     }
   });
+  it('stellt den Sichtpunkt unabhängig von der Raumhöhe auf 1,7 m', () => {
+    for (const height of [2, 2.3, 2.5, 3.4]) {
+      const { project: p } = run([c('create_room', { name: 'A', id: 'a', size: { width: 5, depth: 4 }, height })]);
+      expect(resolveView(p, { view: 'room' }).position[2]).toBe(1.7);
+    }
+  });
+  it('bleibt mit dem Sichtpunkt unter einer Decke, die zu niedrig zum Stehen ist', () => {
+    const { project: p } = run([c('create_room', { name: 'A', id: 'a', size: { width: 5, depth: 4 }, height: 1.8 })]);
+    expect(resolveView(p, { view: 'room' }).position[2]).toBeCloseTo(1.6);
+  });
   it('warnt nicht, wenn die Tür im Nachbarraum liegt', () => {
     const { warnings } = run([
       c('create_room', { name: 'A', id: 'a', size: { width: 4, depth: 4 } }),

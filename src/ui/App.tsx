@@ -5,6 +5,7 @@ import { signedArea, sunPosition } from '../../shared/geometry.ts';
 import { markerNumber, type MarkerSpot } from '../../shared/markers.ts';
 import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
+import { EyeHeight } from './EyeHeight.tsx';
 import { Inspector } from './Inspector.tsx';
 import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
@@ -163,7 +164,7 @@ export function App() {
         </div>
         {marking && <div className="hint-bar" role="status">{mode === 'plan' ? 'Klicke im Grundriss auf die Stelle, an die etwas hinsoll.' : 'Klicke auf Boden, Wand, Decke oder ein Möbel.'} Esc bricht ab.</div>}
         </div>
-        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
+        {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} eyeHeight={engine.current && <EyeHeight engine={engine.current} />} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
         {locked && <div className="crosshair" aria-hidden="true" />}
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>

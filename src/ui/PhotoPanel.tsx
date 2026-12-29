@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { PHOTO_STAGES, type PhotoQuality, type RenderStatus } from '../render/engine.ts';
 
 const QUALITIES: [PhotoQuality, string][] = [['fast', 'Schnell'], ['good', 'Gut'], ['fine', 'Fein']];
@@ -8,7 +9,7 @@ const about = (s: number) => (s <= 55 ? `${Math.max(1, Math.ceil(s / 5)) * 5} s`
 const rest = (s: number) => (s < 5 ? 'gleich fertig' : `noch etwa ${about(s)}`);
 
 /** Foto der aktuellen Ansicht anfordern und den Fortschritt verfolgen. */
-export function PhotoPanel({ s, inside, locked, estimate, onStart, onCancel }: { s: RenderStatus; inside: boolean; locked: boolean; estimate: (q: PhotoQuality) => number; onStart: (q: PhotoQuality) => void; onCancel: () => void }) {
+export function PhotoPanel({ s, inside, locked, eyeHeight, estimate, onStart, onCancel }: { s: RenderStatus; inside: boolean; locked: boolean; eyeHeight: ReactNode; estimate: (q: PhotoQuality) => number; onStart: (q: PhotoQuality) => void; onCancel: () => void }) {
   if (s.phase === 'job') return <div className="status"><span>Bild wird gerendert</span><progress aria-label="Fortschritt" max={s.target} value={s.samples} /></div>;
   if (s.phase === 'loading' || s.phase === 'compiling' || s.phase === 'rendering') {
     const running = s.phase === 'rendering' && s.stage;
@@ -26,6 +27,7 @@ export function PhotoPanel({ s, inside, locked, estimate, onStart, onCancel }: {
   return (
     <div className="status">
       <div className="line"><b>{reached ? `Foto fertig (Stufe ${reached} von ${STAGES.length})` : 'Echtzeitbild'}</b><i>{help}</i></div>
+      {inside && eyeHeight}
       <span>{reached === STAGES.length ? 'Beste Qualität erreicht.' : reached ? 'Diese Ansicht weiter verbessern:' : 'Foto dieser Ansicht berechnen:'}</span>
       <div className="shots" role="group" aria-label="Foto berechnen">{QUALITIES.map(([q, name]) => <button key={q} disabled={PHOTO_STAGES[q] <= reached} onClick={() => onStart(q)}><b>{name}</b><i>{PHOTO_STAGES[q] <= reached ? 'erreicht' : `ca. ${about(estimate(q))}`}</i></button>)}</div>
     </div>

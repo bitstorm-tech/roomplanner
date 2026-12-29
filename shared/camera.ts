@@ -41,7 +41,8 @@ function castRay(room: Room, p: Vec2, d: Vec2): number {
   return best;
 }
 
-const EYE = 1.45;
+/** Augenhöhe eines stehenden Erwachsenen über dem Boden, unabhängig von der Raumhöhe. */
+const EYE = 1.7;
 /** Abstand der Kamera zur Decke, damit sie unter Dachschrägen nicht durch das Dach schaut. */
 const HEADROOM = 0.2;
 /** Abstand der Kamera zu Möbeln. */
@@ -50,8 +51,9 @@ const CLEARANCE = 0.15;
 function cornerView(p: Project, room: Room, corner?: number): CameraPose {
   const n = room.points.length, center = interiorPoint(room.points);
   const candidates = corner === undefined ? room.points.map((_, i) => i) : [((corner % n) + n) % n];
-  const eye = Math.min(EYE, room.height * 0.6);
-  let best: { pos: Vec2; dir: Vec2; score: number } | null = null;
+  // Nur wo die Decke selbst zu niedrig zum Stehen ist, duckt sich die Kamera.
+  const eyeAt = (pos: Vec2) => Math.min(EYE, ceilingHeightAt(room, pos) - HEADROOM), eye = Math.min(EYE, room.height - HEADROOM);
+  let best: { pos: Vec2; dir: Vec2; score: number; eye: number } | null = null;
   for (const i of candidates) {
     const a = wallFrame(room, (i - 1 + n) % n), b = wallFrame(room, i);
     const convex = a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0] < 0;
@@ -62,7 +64,7 @@ function cornerView(p: Project, room: Room, corner?: number): CameraPose {
     const dir = norm(sub(center, pos)), reach = len(sub(center, pos));
     // Unter einer Schräge oder in einem Möbel so weit in den Raum rücken, bis die Kamera Platz hat.
     let step = 0;
-    while (step < reach && (ceilingHeightAt(room, pos) < eye + HEADROOM || furnitureAt(room, pos, eye, CLEARANCE))) { pos = add(pos, mul(dir, 0.05)); step += 0.05; }
+    while (step < reach && (eyeAt(pos) < eye || furnitureAt(room, pos, eye, CLEARANCE))) { pos = add(pos, mul(dir, 0.05)); step += 0.05; }
     // Bevorzugt weite Sicht und Fenster im Bild, aber nicht frontal ins Gegenlicht.
     let score = Math.min(castRay(room, pos, dir), 12);
     // Ein hohes Möbel vor der Kamera verstellt den Blick.
@@ -73,11 +75,13 @@ function cornerView(p: Project, room: Room, corner?: number): CameraPose {
       const facing = dot(norm(v), dir);
       if (facing > 0.75 && len(v) > 1) score += o.type === 'window' ? 1.5 : 0.6;
     }
-    if (!best || score > best.score) best = { pos, dir, score };
+    // Ecken, in denen man aufrecht steht, gehen vor.
+    const z = eyeAt(pos);
+    if (!best || z > best.eye || (z === best.eye && score > best.score)) best = { pos, dir, score, eye: z };
   }
-  const pick = best ?? { pos: center, dir: [0, 1] as Vec2, score: 0 };
+  const pick = best ?? { pos: center, dir: [0, 1] as Vec2, score: 0, eye: eyeAt(center) };
   const t = add(pick.pos, mul(pick.dir, 3));
-  return { position: [...pick.pos, eye], target: [...t, eye - 0.2], fov: 62, inside: true };
+  return { position: [...pick.pos, pick.eye], target: [...t, pick.eye - 0.2], fov: 62, inside: true };
 }
 
 export function resolveView(p: Project, spec: ViewSpec): CameraPose {

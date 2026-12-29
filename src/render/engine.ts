@@ -98,6 +98,8 @@ export class Engine {
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
   onMissing: (names: string[]) => void = () => {};
   onPhotoError: (message: string) => void = () => {};
+  /** Die Kamera hat sich bewegt; Höhe über dem Boden in Metern. */
+  onEyeHeight: (height: number) => void = () => {};
 
   private renderer!: THREE.WebGPURenderer;
   private pt!: WebGPUPathTracer;
@@ -470,7 +472,7 @@ export class Engine {
       if (this.shot?.running) this.beginPhoto(this.shot.stages);
       else this.dropPhoto();
     }
-    if (this.controls.update(dt)) { this.rasterStale = true; this.dropPhoto(); }
+    if (this.controls.update(dt)) { this.rasterStale = true; this.dropPhoto(); this.onEyeHeight(this.eyeHeight); }
     const inside = this.controls.inside;
 
     if (this.rasterStale) {
@@ -655,6 +657,9 @@ export class Engine {
     const p = this.camera.position, d = p.clone().add(this.camera.getWorldDirection(new THREE.Vector3()));
     return { position: [p.x, -p.z, p.y], target: [d.x, -d.z, d.y], fov: this.camera.fov, inside: this.controls.inside };
   }
+
+  /** Höhe des Sichtpunkts über dem Boden in Metern. */
+  get eyeHeight() { return this.camera.position.y; }
 
   get aspect() { return this.camera.aspect; }
 
