@@ -29,11 +29,15 @@ struct PointCloud {
     var points: some Collection<Point> { cells.values }
 
     mutating func add(_ p: SIMD3<Float>) {
-        insert(Point(position: p, hits: 1))
+        add(Point(position: p, hits: 1))
+    }
+
+    mutating func add(_ p: Point) {
+        insert(p)
         while cells.count > limit { coarsen() }
     }
 
-    private mutating func insert(_ new: Point) {
+    mutating func insert(_ new: Point) {
         guard let key = key(new.position) else { return }
         cells[key, default: Point(position: .zero, hits: 0)].merge(new)
     }
@@ -93,18 +97,21 @@ struct DepthCamera {
 /// Fertige Datei einer Punktwolke.
 struct CloudFile {
     let data: Data
+    /// Herausgerechnete Verschiebung in Metern.
+    var drift: Double?
 
     static func size(_ bytes: Int) -> String { bytes < 100_000 ? "unter 0,1 MB" : "\(decimal(Double(bytes) / 1_000_000, digits: 1)) MB" }
 }
 
 extension PointCloud {
     /// Binäres PLY, das auch Blender, MeshLab und CloudCompare öffnen. Einzelne Treffer sind meist Messfehler und bleiben weg.
-    func ply(minHits: UInt16 = 2) -> Data {
+    /// note: zusätzliche Bemerkung im Kopf der Datei, in einer Zeile.
+    func ply(minHits: UInt16 = 2, note: String? = nil) -> Data {
         let kept = cells.values.filter { $0.hits >= minHits }
         var data = Data("""
         ply
         format binary_little_endian 1.0
-        comment Raumscan, Meter, z nach oben, Raster \(spacing)
+        comment Raumscan, Meter, z nach oben, Raster \(spacing)\(note.map { "\ncomment " + $0 } ?? "")
         element vertex \(kept.count)
         property float x
         property float y
@@ -120,6 +127,9 @@ extension PointCloud {
         }
         return data
     }
+
+    /// Aus Abschnitten zusammengesetzt, die Verschiebung unterwegs ist herausgerechnet.
+    static func isAligned(ply data: Data) -> Bool { String(decoding: data.prefix(400), as: UTF8.self).contains("comment " + Alignment.mark) }
 
     /// Liest die Punkte einer Datei, die ply() geschrieben hat.
     static func read(ply data: Data) -> [Point]? {

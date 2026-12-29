@@ -7,7 +7,7 @@ final class CloudRecorder {
     private var timer: Timer?
     private var lastFrame = 0.0, busy = false, misses = 0, requested = false
     /// Nur auf queue verwenden.
-    private var cloud = PointCloud()
+    private var cloud = SegmentedCloud()
 
     init(session: ARSession) { self.session = session }
 
@@ -23,9 +23,11 @@ final class CloudRecorder {
     /// Liefert die fertige Punktwolke auf dem Haupt-Thread, nil ohne Tiefendaten.
     func finish(_ done: @escaping (CloudFile?) -> Void) {
         stop()
-        queue.async { [self] in
-            let file = cloud.count == 0 ? nil : CloudFile(data: cloud.ply())
-            cloud = PointCloud()
+        // Das Ausrichten dauert ein bis einige Sekunden, solange wartet jemand.
+        queue.async(qos: .userInitiated, flags: .enforceQoS) { [self] in
+            let (merged, alignment) = cloud.merged()
+            let file = merged.count == 0 ? nil : CloudFile(data: merged.ply(note: alignment.note), drift: alignment.note == nil ? nil : alignment.drift)
+            cloud = SegmentedCloud()
             DispatchQueue.main.async { done(file) }
         }
     }
@@ -36,11 +38,11 @@ final class CloudRecorder {
         lastFrame = frame.timestamp
         guard let depth = frame.sceneDepth else { return requestDepth() }
         let image = frame.camera.imageResolution, map = depth.depthMap, confidence = depth.confidenceMap
-        let camera = DepthCamera(intrinsics: frame.camera.intrinsics, imageSize: SIMD2(Float(image.width), Float(image.height)),
+        let time = frame.timestamp, camera = DepthCamera(intrinsics: frame.camera.intrinsics, imageSize: SIMD2(Float(image.width), Float(image.height)),
                                  depthSize: SIMD2(Float(CVPixelBufferGetWidth(map)), Float(CVPixelBufferGetHeight(map))), transform: frame.camera.transform)
         busy = true
         queue.async { [weak self] in
-            self?.add(map, confidence, camera)
+            self?.add(map, confidence, camera, time)
             DispatchQueue.main.async { self?.busy = false }
         }
     }
@@ -55,7 +57,7 @@ final class CloudRecorder {
         session.run(configuration)
     }
 
-    private func add(_ map: CVPixelBuffer, _ confidence: CVPixelBuffer?, _ camera: DepthCamera) {
+    private func add(_ map: CVPixelBuffer, _ confidence: CVPixelBuffer?, _ camera: DepthCamera, _ time: Double) {
         guard CVPixelBufferGetPixelFormatType(map) == kCVPixelFormatType_DepthFloat32, let confidence else { return }
         CVPixelBufferLockBaseAddress(map, .readOnly)
         CVPixelBufferLockBaseAddress(confidence, .readOnly)
@@ -66,6 +68,7 @@ final class CloudRecorder {
         let width = CVPixelBufferGetWidth(map), height = CVPixelBufferGetHeight(map)
         guard width == CVPixelBufferGetWidth(confidence), height == CVPixelBufferGetHeight(confidence),
               let depths = CVPixelBufferGetBaseAddress(map), let levels = CVPixelBufferGetBaseAddress(confidence) else { return }
+        cloud.begin(time: time, camera: camera)
         let depthRow = CVPixelBufferGetBytesPerRow(map), levelRow = CVPixelBufferGetBytesPerRow(confidence)
         for y in 0..<height {
             let d = (depths + y * depthRow).assumingMemoryBound(to: Float32.self), c = (levels + y * levelRow).assumingMemoryBound(to: UInt8.self)

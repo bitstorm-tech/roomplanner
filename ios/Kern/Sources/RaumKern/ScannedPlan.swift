@@ -16,6 +16,8 @@ struct ScannedPlan: Codable, Equatable {
     var openings: [Opening]
     /// Was der Mensch am Ergebnis prüfen sollte.
     var notes: [String]
+    /// Je Wand die Standardabweichung ihrer Länge in Metern. nil: nur RoomPlan, dann gilt eine Schätzung.
+    var sigma: [Double]?
 }
 
 enum ScanError: LocalizedError {
@@ -30,7 +32,8 @@ enum ScanError: LocalizedError {
 }
 
 extension ScannedPlan {
-    init(_ scan: RawScan) throws {
+    /// corners: genauere Ecken in der Reihenfolge von scan.corners. Ohne sie gelten die aus RoomPlan.
+    init(_ scan: RawScan, corners better: [Vec]? = nil) throws {
         let walls = try scan.walls, outline = try traceOutline(walls)
         var notes: [String] = []
         if outline.patched { notes.append("Der Umriss hatte Lücken und wurde geschlossen. Bitte mit dem Raum vergleichen.") }
@@ -45,8 +48,8 @@ extension ScannedPlan {
         if heights.max()! - heights.min()! > 0.15 { notes.append("Die Wände sind verschieden hoch. Dachschrägen bitte im Raumplaner ergänzen.") }
 
         // Drehen, ausrichten und wie im Raumplaner mit der Ecke unten links beginnen.
-        let rawCorners = outline.corners.fromLowerLeft, count = rawCorners.count
-        corners = outline.corners.aligned.rotated(to: outline.corners.lowerLeft)
+        let rawCorners = better ?? outline.corners.fromLowerLeft, count = rawCorners.count
+        if let better { corners = better.map { $0.rotated(outline.corners.straightening) }.aligned } else { corners = outline.corners.aligned.rotated(to: outline.corners.lowerLeft) }
         openings = []
 
         var dropped = 0

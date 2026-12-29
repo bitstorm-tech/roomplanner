@@ -46,11 +46,17 @@ extension Array where Element == Vec {
         return inside
     }
 
+    /// Kleinste Drehung, nach der die längste Wand gerade liegt.
+    var straightening: Double {
+        guard let longest = indices.max(by: { wallLengths[$0] < wallLengths[$1] }) else { return 0 }
+        let angle = (at(longest + 1) - self[longest]).angle, quarter = Double.pi / 2
+        return (angle / quarter).rounded() * quarter - angle
+    }
+
     /// Dreht den Umriss so wenig wie möglich, bis die längste Wand gerade liegt, und schiebt ihn an den Ursprung.
     var aligned: [Vec] {
-        guard let longest = indices.max(by: { wallLengths[$0] < wallLengths[$1] }) else { return self }
-        let angle = (at(longest + 1) - self[longest]).angle, quarter = Double.pi / 2
-        let turned = map { $0.rotated((angle / quarter).rounded() * quarter - angle) }
+        guard !isEmpty else { return self }
+        let turn = straightening, turned = map { $0.rotated(turn) }
         let origin = Vec(turned.map(\.x).min()!, turned.map(\.y).min()!)
         return turned.map { $0 - origin }
     }

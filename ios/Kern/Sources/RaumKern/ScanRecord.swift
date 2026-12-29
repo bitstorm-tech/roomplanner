@@ -10,6 +10,8 @@ struct ScanRecord: Codable, Equatable, Identifiable {
     var measurements = Measurements()
     /// nil, solange noch nicht gesucht wurde.
     var projections: [Projection]?
+    /// Wände aus der Punktwolke, nil, solange noch nicht gerechnet wurde oder es keine Punktwolke gibt.
+    var survey: Survey?
 
     init(name: String, raw: RawScan) throws {
         self.name = name
@@ -23,7 +25,9 @@ struct ScanRecord: Codable, Equatable, Identifiable {
         return (projections ?? []).filter { !$0.ignored }.map { ($0.wall, $0.size(wallLength: lengths[$0.wall])) }
     }
 
-    var adjusted: AdjustedPlan { AdjustedPlan(plan, measurements) }
+    /// Der genaueste Grundriss ohne Lasermaße.
+    var measured: ScannedPlan { survey?.plan ?? plan }
+    var adjusted: AdjustedPlan { AdjustedPlan(measured, measurements) }
 }
 
 /// Dateiformat für die Befehle import_scan und replace_with_scan im Raumplaner.
@@ -44,7 +48,7 @@ struct ScanFile: Codable, Equatable {
     var projections: [Projection]?
 
     init(_ record: ScanRecord) {
-        let plan = record.adjusted, scanned = record.plan.corners.wallLengths
+        let plan = record.adjusted, scanned = record.measured.corners.wallLengths
         let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.name = name.isEmpty ? "Gescannter Raum" : String(name.prefix(80))
         height = rounded(plan.height)

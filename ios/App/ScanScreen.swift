@@ -35,7 +35,7 @@ struct ScanScreen: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
                 if case let .review(scan) = phase {
-                    Text(scan.cloud.map { "Punktwolke: \(CloudFile.size($0.data.count))" } ?? "Keine Punktwolke: Das iPhone hat keine Tiefendaten geliefert. Der Raum selbst ist vollständig.")
+                    Text(scan.cloud.map(summary) ?? "Keine Punktwolke: Das iPhone hat keine Tiefendaten geliefert. Der Raum selbst ist vollständig.")
                         .font(.subheadline).multilineTextAlignment(.center)
                         .padding(.horizontal, 12).padding(.vertical, 6).background(.regularMaterial, in: .rect(cornerRadius: 8))
                 }
@@ -46,6 +46,12 @@ struct ScanScreen: View {
         .task { await start() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private func summary(_ cloud: CloudFile) -> String {
+        let size = "Punktwolke: \(CloudFile.size(cloud.data.count))"
+        guard let drift = cloud.drift else { return size }
+        return size + (drift < 0.005 ? ". Das iPhone kannte seine Lage durchgehend genau." : ". Bis zu \(decimal(drift * 100, digits: 0)) cm Verschiebung beim Gehen sind herausgerechnet.")
     }
 
     @ViewBuilder private var controls: some View {

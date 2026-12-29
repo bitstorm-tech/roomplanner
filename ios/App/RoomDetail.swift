@@ -18,23 +18,24 @@ struct RoomDetail: View {
     @State private var searching = false
 
     var body: some View {
-        let plan = record.adjusted, scanned = record.plan.corners.wallLengths, lengths = plan.corners.wallLengths
-        let next = plan.nextWall(record.measurements), diagonal = record.plan.corners.controlDiagonal
+        let plan = record.adjusted, scanned = record.measured.corners.wallLengths, lengths = plan.corners.wallLengths
+        let next = plan.nextWall(record.measurements), diagonal = record.measured.corners.controlDiagonal
         let checking = focus == .diagonal || (focus == nil && next == nil && record.measurements.diagonal == nil)
 
         VStack(spacing: 0) {
-            PlanView(plan: plan, projections: record.chosenProjections(plan), wall: focusedWall ?? (focus == nil ? next : nil), diagonal: checking ? diagonal : nil)
+            PlanView(plan: plan, projections: record.chosenProjections(plan), doubled: doubled, wall: focusedWall ?? (focus == nil ? next : nil), diagonal: checking ? diagonal : nil)
                 .frame(height: focus == nil ? 280 : 190)
             ScrollViewReader { list in
                 guide(plan, next: next, canCheck: diagonal != nil && record.measurements.diagonal == nil) { advance(list) }
                 Form {
-                    if !plan.warnings.isEmpty || !record.plan.notes.isEmpty {
+                    if !plan.warnings.isEmpty || !record.notes.isEmpty {
                         Section("Bitte prüfen") {
                             ForEach(plan.warnings, id: \.self) { Text($0).foregroundStyle(.red) }
-                            ForEach(record.plan.notes, id: \.self) { Text($0) }
+                            ForEach(record.notes, id: \.self) { Text($0) }
                         }
                     }
 
+                    if searching { Section { ProgressView("Die Punktwolke wird ausgewertet").frame(maxWidth: .infinity) } }
                     Section {
                         ForEach(plan.corners.indices, id: \.self) { i in
                             MeasureRow(title: "Wand \(i + 1)", detail: detail(value: lengths[i], scan: scanned[i], uncertainty: plan.uncertainty[i]), value: $record.measurements.walls[i], focus: $focus, field: .wall(i))
@@ -44,7 +45,7 @@ struct RoomDetail: View {
                                 record.measurements.diagonal?.length
                             } set: { record.measurements.diagonal = $0.map { .init(from: d.from, to: d.to, length: $0) } }, focus: $focus, field: .diagonal)
                         }
-                        MeasureRow(title: "Raumhöhe", detail: "Scan \(meters(record.plan.height))", value: $record.measurements.height, focus: $focus, field: .height)
+                        MeasureRow(title: "Raumhöhe", detail: "Scan \(meters(record.measured.height))", value: $record.measurements.height, focus: $focus, field: .height)
                     } header: { Text("Lasermaße in Metern") } footer: {
                         Text("Von Ecke zu Ecke messen, dicht an der Wand entlang und über den Möbeln. Das Lasergerät muss ab seiner Hinterkante messen.")
                     }
@@ -58,8 +59,7 @@ struct RoomDetail: View {
                         }
                     }
 
-                    if searching { Section("Vorsprünge") { ProgressView("Die Punktwolke wird durchsucht").frame(maxWidth: .infinity) } }
-                    ForEach(Array((record.projections ?? []).enumerated()), id: \.offset) { k, p in
+                                        ForEach(Array((record.projections ?? []).enumerated()), id: \.offset) { k, p in
                         let s = p.size(wallLength: lengths[p.wall])
                         Section {
                             Toggle("In den Raumplaner übernehmen", isOn: Binding { !(record.projections?[k].ignored ?? true) } set: { record.projections?[k].ignored = !$0 })
@@ -81,7 +81,7 @@ struct RoomDetail: View {
                             LabeledContent("Größe", value: CloudFile.size(cloud.bytes))
                             Button("Punktwolke löschen", role: .destructive) { deletingCloud = true }
                         } header: { Text("Punktwolke") } footer: {
-                            Text("Alle Messpunkte des LiDAR, auch von Vorsprüngen und Möbeln. Der Grundriss braucht sie nicht.")
+                            Text("Alle Messpunkte des LiDAR. Wände und Vorsprünge sind daraus schon bestimmt und bleiben nach dem Löschen erhalten." + (record.survey?.aligned == false ? " Diese Aufnahme stammt aus einer früheren Version der App. Ein neuer Scan rechnet auch die Verschiebung beim Gehen heraus." : ""))
                         }
                     }
                 }
@@ -100,7 +100,7 @@ struct RoomDetail: View {
             }
         }
         .onAppear { cloud = store.cloud(of: record) }
-        .task { await findProjections() }
+        .task { await evaluateCloud() }
         .confirmationDialog("Punktwolke löschen?", isPresented: $deletingCloud, titleVisibility: .visible) {
             Button("Löschen", role: .destructive) { store.deleteCloud(of: record); cloud = store.cloud(of: record) }
         } message: { Text("Grundriss und Lasermaße bleiben erhalten.") }
@@ -115,7 +115,7 @@ struct RoomDetail: View {
                 Button("Weiter", action: action).frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 Text(next != nil
-                    ? "Orange Wände sind noch ungenauer als 1 cm. Die blaue bringt am meisten."
+                    ? "Orange Wände sind noch ungenauer als 1 cm. Die blaue bringt am meisten." + (doubled.isEmpty ? "" : " Gestrichelte sind doppelt erfasst.")
                     : plan.square ? "Alle Wände sind auf 1 cm genau bestimmt, sofern die Ecken rechtwinklig sind." : "Alle Wände sind auf 1 cm genau bestimmt. Die Ecken sind nicht ganz rechtwinklig.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let next { Button("Wand \(next + 1) nachmessen", action: action) } else if canCheck { Button("Zur Kontrolle die Diagonale messen", action: action) }
@@ -134,7 +134,7 @@ struct RoomDetail: View {
             try? await Task.sleep(for: .milliseconds(100))
             let m = record.measurements, target: Field
             if let next = record.adjusted.nextWall(m) { target = .wall(next) }
-            else if m.diagonal == nil, record.plan.corners.controlDiagonal != nil { target = .diagonal }
+            else if m.diagonal == nil, record.measured.corners.controlDiagonal != nil { target = .diagonal }
             else if m.height == nil { target = .height }
             else { return }
             // Zeilen außerhalb des Bildschirms gibt es noch nicht, sie lassen sich erst nach dem Scrollen bearbeiten.
@@ -147,7 +147,7 @@ struct RoomDetail: View {
     private var focusedWall: Int? {
         switch focus {
         case let .wall(i): i
-        case let .opening(k, _): record.plan.openings[k].wall
+        case let .opening(k, _): record.measured.openings[k].wall
         case let .projection(k, _): record.projections?[k].wall
         default: nil
         }
@@ -166,18 +166,22 @@ struct RoomDetail: View {
         uncertainty <= AdjustedPlan.goal ? "\(meters(value, digits: 3)), Scan \(meters(scan))" : "\(meters(value)), etwa ±\(Int((uncertainty * 100).rounded(.up))) cm"
     }
 
-    /// Durchsucht die Punktwolke einmal je Raum, auch bei Räumen aus früheren Versionen der App.
-    private func findProjections() async {
-        guard record.projections == nil, !searching, let url = store.cloud(of: record)?.url else { return }
+    /// Wertet die Punktwolke einmal je Raum aus, auch bei Räumen aus früheren Versionen der App.
+    private func evaluateCloud() async {
+        let raw = record.raw, needsProjections = record.projections == nil, needsSurvey = record.survey == nil
+        guard needsProjections || needsSurvey, !searching, let url = store.cloud(of: record)?.url else { return }
         searching = true
-        let raw = record.raw
-        let found = await Task.detached(priority: .userInitiated) { () -> [Projection] in
-            guard let data = try? Data(contentsOf: url), let points = PointCloud.read(ply: data) else { return [] }
-            return (try? Projection.find(in: points, scan: raw)) ?? []
+        let (found, survey) = await Task.detached(priority: .userInitiated) { () -> ([Projection], Survey?) in
+            guard let data = try? Data(contentsOf: url), let points = PointCloud.read(ply: data) else { return ([], nil) }
+            return (needsProjections ? (try? Projection.find(in: points, scan: raw)) ?? [] : [],
+                    needsSurvey ? try? Survey(points: points, raw: raw, aligned: PointCloud.isAligned(ply: data)) : nil)
         }.value
-        record.projections = found
+        if needsProjections { record.projections = found }
+        if needsSurvey { record.survey = survey }
         searching = false
     }
+
+    private var doubled: Set<Int> { Set(record.survey?.doubled(record.measurements) ?? []) }
 
     private func projection(_ k: Int, _ part: WritableKeyPath<Projection.Laser, Double?>) -> Binding<Double?> {
         Binding { record.projections?[k].laser[keyPath: part] } set: { record.projections?[k].laser[keyPath: part] = $0 }

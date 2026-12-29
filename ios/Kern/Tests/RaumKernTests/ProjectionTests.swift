@@ -132,9 +132,14 @@ final class ProjectionTests: XCTestCase {
         let found = try Projection.find(in: points, scan: raw)
         print("Wände \(try ScannedPlan(raw).corners.wallLengths.map { decimal($0, digits: 3) }), \(decimal(Date().timeIntervalSince(start), digits: 2)) s")
         for p in found { print("VORSPRUNG Wand \(p.wall + 1) \(p.scanned) links \(p.flushLeft) rechts \(p.flushRight)") }
+        let survey = try Survey(points: points, raw: raw, aligned: PointCloud.isAligned(ply: Data(contentsOf: URL(filePath: path + ".ply"))))
+        print("PUNKTWOLKE \(survey.plan.corners.wallLengths.map { decimal($0, digits: 3) }), Höhe \(decimal(survey.plan.height, digits: 3)), ± \(survey.plan.sigma!.map { decimal($0 * 200, digits: 1) }) cm")
+        for w in survey.walls { print("PUNKTWOLKE \(w)") }
+        for n in survey.plan.notes { print("HINWEIS \(n)") }
         if let target = ProcessInfo.processInfo.environment["ZIEL"] {
             var record = try ScanRecord(name: URL(filePath: path).lastPathComponent, raw: raw)
             record.projections = found
+            record.survey = survey
             try ScanFile(record).data.write(to: URL(filePath: target))
         }
     }

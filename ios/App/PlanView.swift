@@ -4,6 +4,8 @@ import SwiftUI
 struct PlanView: View {
     let plan: AdjustedPlan
     var projections: [(wall: Int, size: Projection.Size)] = []
+    /// Wände, die im Scan doppelt erfasst sind, gestrichelt.
+    var doubled: Set<Int> = []
     /// Hervorgehobene Wand.
     var wall: Int?
     var diagonal: (from: Int, to: Int)?
@@ -30,7 +32,7 @@ struct PlanView: View {
             for i in plan.corners.indices {
                 let a = plan.corners[i], b = plan.corners.at(i + 1), u = (b - a).unit, inward = Vec(u.y, -u.x)
                 let color: Color = wall == i ? .accentColor : plan.uncertainty[i] <= AdjustedPlan.goal ? .green : .orange
-                g.stroke(line(a, b), with: .color(color), style: .init(lineWidth: wall == i ? 6 : 4, lineCap: .round))
+                g.stroke(line(a, b), with: .color(color), style: doubled.contains(i) ? .init(lineWidth: wall == i ? 6 : 4, dash: [9, 5]) : .init(lineWidth: wall == i ? 6 : 4, lineCap: .round))
                 for o in plan.openings where o.wall == i {
                     let p = line(a + u * o.offset, a + u * (o.offset + o.width))
                     g.stroke(p, with: .color(Color(.systemBackground)), lineWidth: 7)

@@ -2,7 +2,7 @@
 
 iPhone-App, die einen Raum mit dem LiDAR scannt, die Lasermaße dazunimmt und das Ergebnis als Datei an den Raumplaner gibt.
 
-Der Scan liefert die Form des Raums und die Lage von Türen und Fenstern. Er allein ist nur auf einige Zentimeter genau. Die Maße kommen deshalb von einem Laser-Entfernungsmesser.
+Der Scan liefert die Form des Raums und die Lage von Türen und Fenstern. Er allein ist auf ein bis einige Zentimeter genau. Verlässliche Maße auf 1 cm kommen deshalb von einem Laser-Entfernungsmesser.
 
 ## Installieren
 
@@ -24,7 +24,7 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
 5. **Teilen → An den Raumplaner**, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
 
-Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogene Wände werden gerade.
+Eine schräge Decke meldet die App als Hinweis, im Raumplaner wird sie von Hand ergänzt. Gebogene Wände werden gerade.
 
 ### Raum löschen
 
@@ -34,6 +34,13 @@ Im geöffneten Raum oben auf den Papierkorb tippen oder in der Raumliste nach li
 
 RoomPlan kennt nur Wände, Türen, Fenster und einige Möbel. Halbhohe Vorsprünge wie eine Vorwand am WC fehlen ihm. Die App zeichnet deshalb beim Scan auch die Messpunkte des LiDAR auf und sucht darin selbst danach. Gefundene Vorsprünge erscheinen im Grundriss, lassen sich nachmessen und gehen mit an den Raumplaner. Auch ein Schrank an der Wand kann als Vorsprung gelten, dann den Schalter **In den Raumplaner übernehmen** ausstellen. Damit Vorsprünge gut erfasst sind, langsam aus 1 bis 2 m Abstand von vorn, von oben und von den Seiten darüberschwenken.
 
+Aus den Messpunkten bestimmt die App auch die Wände und die Raumhöhe neu, RoomPlan gibt nur noch die ungefähre Lage vor. Zwei Dinge meldet sie unter **Bitte prüfen**:
+
+- **Doppelt erfasste Wände**: Dieselbe Wand liegt im Scan an zwei Stellen, weil sich das iPhone unterwegs mit seiner Lage verschätzt hat. Sie ist im Grundriss gestrichelt. Der Hinweis nennt die Wand, die der Laser nachmessen sollte.
+- **Absatz in den Wänden**, etwa über einer Fliesenkante: Die Maße gelten darunter, auch der Laser muss dort messen.
+
+Beim Scannen speichert die App kurze Abschnitte von höchstens einigen Sekunden und schiebt sie danach so übereinander, dass gemeinsam gesehene Flächen aufeinanderliegen. Das hilft am meisten, wenn man Wände mehrmals und zum Schluss noch einmal den Anfang erfasst. Aufnahmen aus früheren Versionen der App lassen sich nicht mehr ausrichten, ihre Wände wertet die App trotzdem aus.
+
 Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**. **Teilen → Punktwolke** gibt eine PLY-Datei aus, die auch Blender, MeshLab und CloudCompare öffnen.
 
 ## Rechnung
@@ -41,8 +48,10 @@ Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt
 `Kern/` enthält alles, was ohne iPhone auskommt:
 
 - `ScannedPlan` verbindet die einzelnen Wände aus RoomPlan zu einem Umriss und ordnet ihm die Öffnungen zu.
-- `AdjustedPlan` gleicht Scan und Laser nach der Methode der kleinsten Quadrate aus. Lasermaße zählen mit ±2 mm, der Scan mit einigen Zentimetern. Rechte Winkel gelten als exakt, solange die Lasermaße dazu passen. Aus derselben Rechnung stammt die Unsicherheit jeder Wand. Die angenommene Genauigkeit des Scans ist geschätzt und steht in `Sigma`.
+- `AdjustedPlan` gleicht Scan und Laser nach der Methode der kleinsten Quadrate aus. Lasermaße zählen mit ±2 mm, der Scan je nach Wand mit einem bis einigen Zentimetern. Rechte Winkel gelten als exakt, solange die Lasermaße dazu passen. Aus derselben Rechnung stammt die Unsicherheit jeder Wand. Die angenommene Genauigkeit des Scans ist geschätzt und steht in `Sigma`.
 - `PointCloud` fasst die Tiefenbilder zur Punktwolke zusammen. Ihre Koordinaten sind die der Rohdaten, z ist die Höhe.
+- `SegmentedCloud` hält die Abschnitte des Scans getrennt. `Alignment` dreht und verschiebt sie so, dass Flächenstücke von 10 cm aufeinanderliegen, und hält dabei die Bahn der Kamera zusammen.
+- `Survey` legt durch die Messpunkte jeder Wand eine Gerade, bestimmt daraus Ecken und Raumhöhe und schätzt je Wand die Unsicherheit. Wo Punkte fehlen, gilt RoomPlan.
 - `Projection` sucht Vorsprünge: waagerechte Flächen, die an eine Wand anschließen und unter deren Vorderkante eine senkrechte Fläche steht. Der Scan verschiebt sich unterwegs um 1 bis 3 cm gegen sich selbst, deshalb zählt der Abstand zu Wand und Boden direkt daneben.
 - `ScanFile` ist das Dateiformat für die Befehle `import_scan` und `replace_with_scan`.
 
@@ -54,6 +63,12 @@ Einen eigenen Scan (`<Name>.rohdaten.json` und `<Name>.ply` in einem Ordner) am 
 
 ```bash
 SCAN="$HOME/Downloads/Raum 1" swift test --package-path ios/Kern --filter testOwnScan
+```
+
+Ausrichtung und Unsicherheit sind an simulierten Räumen geprüft, in denen sich das iPhone verschätzt, noch nicht an echten Lasermaßen. Der Vergleich über 40 Räume:
+
+```bash
+VERGLEICH=40 swift test --package-path ios/Kern -c release -Xswiftc -enable-testing --filter testManyRooms
 ```
 
 Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:

@@ -53,7 +53,7 @@ extension AdjustedPlan {
         func solve(rightAngle: Double) -> Solution {
             var o: [Observation] = []
             for i in 0..<n {
-                o.append(m.walls[i].map { .distance(i, (i + 1) % n, $0, Sigma.laser) } ?? .distance(i, (i + 1) % n, scanned[i], Sigma.scan(scanned[i])))
+                o.append(m.walls[i].map { .distance(i, (i + 1) % n, $0, Sigma.laser) } ?? .distance(i, (i + 1) % n, scanned[i], plan.sigma?[i] ?? Sigma.scan(scanned[i])))
                 o.append(.angle(i, nominal[i], isRight[i] ? rightAngle : Sigma.otherAngle))
             }
             if let d = m.diagonal { o.append(.distance(d.from, d.to, d.length, Sigma.laser)) }
@@ -212,7 +212,7 @@ private func adjust(_ start: [Vec], _ observations: [Observation]) -> Solution {
     return Solution(corners: p, wallUncertainty: uncertainty)
 }
 
-private func cholesky(_ a: [[Double]]) -> [[Double]] {
+func cholesky(_ a: [[Double]]) -> [[Double]] {
     var l = a
     for i in a.indices {
         for j in 0...i {
@@ -224,7 +224,7 @@ private func cholesky(_ a: [[Double]]) -> [[Double]] {
     return l
 }
 
-private func solveCholesky(_ l: [[Double]], _ b: [Double]) -> [Double] {
+func solveCholesky(_ l: [[Double]], _ b: [Double]) -> [Double] {
     var x = b
     for i in b.indices {
         for k in 0..<i { x[i] -= l[i][k] * x[k] }
