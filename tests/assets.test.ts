@@ -10,6 +10,7 @@ import { parseArgs, type CommandCall } from '../shared/commands.ts';
 import { describeProject } from '../shared/describe.ts';
 import { floorplanSvg } from '../shared/floorplan.ts';
 import { furnitureAt, wallBehind } from '../shared/furniture.ts';
+import { markerPlace } from '../shared/markers.ts';
 import { resolveView } from '../shared/camera.ts';
 
 type Box = { min: number[]; max: number[] };
@@ -236,5 +237,76 @@ describe('Aufstellen', () => {
     await fs.writeFile(path.join(dir, 'data', 'alt.json'), JSON.stringify({ ...old, id: 'alt' }));
     await store.open('alt');
     expect(store.project.rooms[0].furniture).toEqual([]);
+  });
+});
+
+describe('Aufstellen an Markierungen', () => {
+  const room = () => store.project.rooms[0], item = () => room().furniture.at(-1)!;
+  beforeEach(() => add());
+
+  it('stellt an die Markierung und entfernt sie danach', async () => {
+    await run(['add_marker', { room: 'a', at: [2, 1.4], note: 'Schrank' }]);
+    const r = await tool('place_asset', { asset: 'schrank-eiche', marker: 'a.marker1' });
+    expect(item()).toMatchObject({ position: [2, 1.4], elevation: 0, rotation: 0 });
+    expect(r.changed).toEqual(['a', 'a.schrank-eiche']);
+    expect(r.notes.join()).toContain('a.marker1');
+    expect(room().markers).toEqual([]);
+    await store.undo();
+    expect([room().markers.length, room().furniture.length]).toEqual([1, 0]);
+  });
+
+  it('rückt dicht vor einer Wand mit der Rückseite heran und bleibt in der Ecke im Raum', async () => {
+    await run(['add_marker', { room: 'a', at: [3.8, 2.75] }], ['place_asset', { asset: 'schrank-eiche', marker: 'a.marker1', keepMarker: true }]);
+    const b = wallBehind(room(), item())!;
+    expect(room().walls[b.index].id).toBe('a.w3');
+    expect(b.offset).toBeCloseTo(0);
+    expect(b.distance).toBeCloseTo(0.014);
+    expect(room().markers).toHaveLength(1);
+  });
+
+  it('hängt an Wand und Decke auf der markierten Höhe', async () => {
+    await add({ name: 'Bild', size: { width: 0.6, depth: 0.03, height: 0.4 } }, cabinet(0.6, 0.03, 0.4));
+    await run(['add_marker', { wall: 'a.w2', offset: 1, height: 1.5 }], ['place_asset', { asset: 'bild', marker: 'a.marker1' }]);
+    expect(item().elevation).toBeCloseTo(1.3);
+    expect(wallBehind(room(), item())).toMatchObject({ index: 1, offset: 0.7, distance: 0 });
+    await run(['add_marker', { room: 'a', at: [2, 1], height: 2.5 }], ['place_asset', { asset: 'bild', marker: 'a.marker1' }]);
+    expect(item()).toMatchObject({ position: [2, 1], elevation: 2.1 });
+    // Ein hoher Schrank an einer Wandmarkierung steht auf dem Boden, nicht darunter.
+    await run(['add_marker', { wall: 'a.w3', offset: 1.5, height: 0.8 }], ['place_asset', { asset: 'schrank-eiche', marker: 'a.marker1' }]);
+    expect(item().elevation).toBe(0);
+  });
+
+  it('stellt auf ein Möbel und versetzt Vorhandenes', async () => {
+    await add({ name: 'Tisch', size: { width: 1.2, depth: 0.8, height: 0.75 } }, cabinet(1.2, 0.8, 0.75));
+    await add({ name: 'Lampe', size: { width: 0.2, depth: 0.2, height: 0.4 } }, cabinet(0.2, 0.2, 0.4));
+    await run(['place_asset', { asset: 'tisch', room: 'a', at: [2, 1.5] }], ['add_marker', { room: 'a', at: [2.3, 1.5], height: 0.75 }]);
+    expect(describeProject(store.project).rooms[0].markers[0]).toMatchObject({ on: 'furniture', furniture: 'a.tisch' });
+    const { warnings } = await run(['place_asset', { asset: 'lampe', marker: 'a.marker1' }]);
+    expect(item()).toMatchObject({ position: [2.3, 1.5], elevation: 0.75 });
+    expect(warnings).toEqual([]);
+    await run(['add_marker', { room: 'a', at: [3, 2] }], ['update_furniture', { furniture: 'a.lampe', marker: 'a.marker1', rotation: 90 }]);
+    expect(item()).toMatchObject({ position: [3, 2], elevation: 0, rotation: 90 });
+    expect(room().markers).toEqual([]);
+  });
+
+  it('meldet Widersprüche und unbekannte Markierungen', async () => {
+    await run(['add_marker', { room: 'a', at: [2, 1.5] }], ['create_room', { name: 'B', id: 'b', size: { width: 3, depth: 3 }, at: [9, 0] }]);
+    const code = async (command: string, args: object) => (await failure(run([command, args]))).code;
+    expect(await code('place_asset', { asset: 'schrank-eiche', marker: 'a.marker9' })).toBe('marker_not_found');
+    expect(await code('place_asset', { asset: 'schrank-eiche', marker: 'a.marker1', at: [1, 1] })).toBe('ambiguous_position');
+    expect(await code('place_asset', { asset: 'schrank-eiche', marker: 'a.marker1', room: 'b' })).toBe('marker_wrong_room');
+    await run(['place_asset', { asset: 'schrank-eiche', room: 'b', at: [10.5, 1.5] }]);
+    expect(await code('update_furniture', { furniture: 'b.schrank-eiche', marker: 'a.marker1' })).toBe('marker_wrong_room');
+    expect(room().markers).toHaveLength(1);
+  });
+
+  it('öffnet ältere Projekte ohne Markierungen', async () => {
+    const old = structuredClone(store.project) as any;
+    for (const r of old.rooms) delete r.markers;
+    await fs.writeFile(path.join(dir, 'data', 'alt.json'), JSON.stringify({ ...old, id: 'alt' }));
+    await store.open('alt');
+    expect(room().markers).toEqual([]);
+    await run(['add_marker', { room: 'a', at: [1, 1] }]);
+    expect(markerPlace(room(), room().markers[0]).on).toBe('floor');
   });
 });

@@ -69,7 +69,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
     {
       name: 'get_scene',
       title: 'Szene lesen',
-      description: 'Liefert das geöffnete Projekt vollständig mit allen abgeleiteten Maßen: Wandlängen, Himmelsrichtungen, Flächen, Nachbarwände, Öffnungen und freie Wandabschnitte.',
+      description: 'Liefert das geöffnete Projekt vollständig mit allen abgeleiteten Maßen: Wandlängen, Himmelsrichtungen, Flächen, Nachbarwände, Öffnungen, freie Wandabschnitte, Möbel und die Markierungen des Menschen (markers), an denen etwas platziert werden soll.',
       input: z.strictObject({ room: z.string().optional().describe('Nur diesen Raum ausgeben.') }),
       readOnly: true,
       run: async (a) => {
@@ -165,7 +165,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
     {
       name: 'get_floorplan',
       title: 'Grundriss als Bild',
-      description: 'Zeichnet den bemaßten Grundriss mit Raum-, Wand- und Öffnungs-IDs als PNG. Braucht kein Browserfenster. Ideal zum Prüfen der Geometrie.',
+      description: 'Zeichnet den bemaßten Grundriss mit Raum-, Wand- und Öffnungs-IDs und den Markierungen als PNG. Braucht kein Browserfenster. Ideal zum Prüfen der Geometrie.',
       input: z.strictObject({ width: z.int().min(300).max(3000).default(1200) }),
       readOnly: true,
       run: async (a) => ({ data: { revision: store.project.revision }, image: await sharp(Buffer.from(floorplanSvg(store.project, a.width))).png().toBuffer() }),

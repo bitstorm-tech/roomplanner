@@ -60,6 +60,12 @@ agy mcp add --type http roomplanner http://localhost:4400/mcp
 
 Wichtige Werkzeuge: `get_scene` liest den Stand, `create_room`, `add_opening` und `add_projection` modellieren, `apply_batch` führt viele Schritte auf einmal aus (alles oder nichts), `get_floorplan` liefert den bemaßten Grundriss, `render_view` das fotorealistische Bild. `render_view` braucht ein geöffnetes Browserfenster der App, weil dort die Grafikkarte rechnet.
 
+## Markierungen
+
+Mit **Markierung setzen** (Taste `M`) zeigst du einem Agenten, wo etwas hinsoll: im Grundriss oder in der 3D-Ansicht auf Boden, Wand, Decke oder ein Möbel klicken und eine Notiz dazuschreiben, z. B. „Stehlampe mit schwarzem Schirm“. Danach genügt ein Satz wie „Platziere die Gegenstände an den Markierungen“.
+
+Markierungen sind je Raum nummeriert, lassen sich im Grundriss ziehen und erscheinen auf keinem Foto. Agenten finden sie in `get_scene` unter `markers` und stellen mit `place_asset` und `marker` genau dort auf: an der Wand mittig auf der Markierung, an der Decke darunter, sonst darauf. Eine erledigte Markierung verschwindet, `undo` holt sie zurück. Verwaltet werden sie mit `add_marker`, `update_marker` und `delete_marker`.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.

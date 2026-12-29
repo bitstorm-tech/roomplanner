@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import type { Finish, Furniture, Opening, Project, Room } from '../../shared/model.ts';
+import type { Finish, Furniture, Marker, Opening, Project, Room } from '../../shared/model.ts';
 import { MATERIAL_BY_ID, MATERIALS, type SurfaceKind } from '../../shared/materials.ts';
-import { getFurniture, getOpening, getWall } from '../../shared/commands.ts';
+import { getFurniture, getMarker, getOpening, getWall } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { wallBehind } from '../../shared/furniture.ts';
+import { markerNumber, markerPlace } from '../../shared/markers.ts';
 import { glassBlockGrid, interiorPoint, round, signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
 import type { ParamSpec, ParamValue } from '../../shared/models.ts';
 import type { CatalogItem } from '../api.ts';
-import { Check, Color, Num, Section, Select, Text } from './fields.tsx';
+import { Check, Color, Note, Num, Section, Select, Text } from './fields.tsx';
 import type { Selection } from './Plan.tsx';
 
 type Run = (tool: string, args: object) => Promise<any>;
@@ -32,24 +33,29 @@ function AddOpening({ wall, run, onSelect }: { wall: string; run: Run; onSelect:
   return <div className="row"><button onClick={() => add('door')}>Tür</button><button onClick={() => add('window')}>Fenster</button><button onClick={() => add('passage')}>Durchgang</button></div>;
 }
 
-/** Katalogmöbel an einer Wand oder mitten im Raum aufstellen. */
-function AddFurniture({ room, wall, catalog, run, onSelect }: { room: Room; wall?: string; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
+/** Katalogmöbel an einer Markierung, an einer Wand oder mitten im Raum aufstellen. */
+function AddFurniture({ room, wall, marker, catalog, run, onSelect }: { room: Room; wall?: string; marker?: string; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
   const [asset, setAsset] = useState(''), chosen = catalog.find((m) => m.id === asset) ?? catalog[0];
   if (!chosen) return <Section title="Möbel"><p>Der Katalog ist noch leer. Ein verbundener Agent kann deine Möbel nach Maßen und Fotos modellieren; danach stehen sie hier zur Auswahl.</p></Section>;
   const add = async () => {
-    const r = await run('place_asset', { asset: chosen.id, ...(wall ? { wall } : { room: room.id, at: interiorPoint(room.points).map((v) => round(v, 2)) }) });
+    const r = await run('place_asset', { asset: chosen.id, ...(marker ? { marker } : wall ? { wall } : { room: room.id, at: interiorPoint(room.points).map((v) => round(v, 2)) }) });
     if (r) onSelect({ room: room.id, furniture: r.changed[1] });
   };
   return (
     <Section title="Möbel">
       <Select label="Modell" value={chosen.id} options={catalog.map((m) => [m.id, m.name])} onChange={setAsset} />
       <p>{formatM(chosen.size.width)} × {formatM(chosen.size.depth)} × {formatM(chosen.size.height)} m</p>
-      <button onClick={add}>{wall ? 'An diese Wand stellen' : 'In den Raum stellen'}</button>
+      <button onClick={add}>{marker ? 'Hier aufstellen' : wall ? 'An diese Wand stellen' : 'In den Raum stellen'}</button>
     </Section>
   );
 }
 
 export function Inspector({ project, catalog, selection, run, onSelect }: { project: Project; catalog: CatalogItem[]; selection: Selection; run: Run; onSelect: (s: Selection) => void }) {
+  if (selection.marker) {
+    let found: ReturnType<typeof getMarker> | null = null;
+    try { found = getMarker(project, selection.marker); } catch { /* inzwischen erledigt */ }
+    if (found) return <MarkerPanel key={found.marker.id} project={project} catalog={catalog} room={found.room} m={found.marker} run={run} onSelect={onSelect} />;
+  }
   if (selection.furniture) {
     let found: ReturnType<typeof getFurniture> | null = null;
     try { found = getFurniture(project, selection.furniture); } catch { /* inzwischen entfernt */ }
@@ -203,6 +209,37 @@ function FurniturePanel({ room, f, item, run, onSelect }: { room: Room; f: Furni
         {item?.versions && item.versions.length > 1 && <Select label="Version" value={String(f.version)} options={item.versions.map((v) => [String(v), v === item.version ? `${v} (neueste)` : String(v)])} onChange={(v) => set({ version: Number(v) })} />}
       </Section>
       <button className="danger" onClick={() => run('delete_furniture', { furniture: f.id }).then(() => onSelect({ room: room.id }))}>Möbel entfernen</button>
+    </>
+  );
+}
+
+function MarkerPanel({ project, room, m, catalog, run, onSelect }: { project: Project; room: Room; m: Marker; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
+  const set = (args: object) => run('update_marker', { marker: m.id, ...args }), { on, furniture, near } = markerPlace(room, m), wall = on === 'wall' && near ? { ...near, id: room.walls[near.index].id, length: wallFrame(room, near.index).length } : null;
+  const place = wall ? `An der ${wallFacing(room, wall.index, project.site.north)}wand` : on === 'ceiling' ? 'An der Decke' : on === 'floor' ? 'Auf dem Boden' : furniture ? `An oder auf „${getFurniture(project, furniture).furniture.name}“` : 'Frei im Raum';
+  return (
+    <>
+      <header><h2>Markierung {markerNumber(m.id)}</h2><p>{room.name} · <code>{m.id}</code></p></header>
+      <Section title="Was soll hierhin?">
+        <Note label="Was soll hierhin?" value={m.note} placeholder="z. B. Stehlampe mit schwarzem Schirm" autoFocus={!m.note} onCommit={(note) => set({ note })} />
+        <p>Ein verbundener Agent liest Stelle und Notiz. Sag ihm zum Beispiel: „Platziere die Gegenstände an den Markierungen.“</p>
+      </Section>
+      <Section title="Lage">
+        <p>{place}</p>
+        {wall ? (
+          <>
+            <Num label="Von links" value={round(wall.offset)} min={0} max={round(wall.length)} onCommit={(offset) => set({ wall: wall.id, offset })} />
+            <Num label="Von rechts" value={round(wall.length - wall.offset)} min={0} max={round(wall.length)} onCommit={(v) => set({ wall: wall.id, offset: Math.max(0, round(wall.length - v)) })} />
+          </>
+        ) : (
+          <>
+            <Num label="x" value={m.position[0]} min={-500} max={500} onCommit={(x) => set({ at: [x, m.position[1]] })} />
+            <Num label="y" value={m.position[1]} min={-500} max={500} onCommit={(y) => set({ at: [m.position[0], y] })} />
+          </>
+        )}
+        <Num label="Höhe" value={m.height} min={0} max={20} onCommit={(height) => set({ height })} />
+      </Section>
+      <AddFurniture room={room} marker={m.id} catalog={catalog} run={run} onSelect={onSelect} />
+      <button className="danger" onClick={() => run('delete_marker', { marker: m.id }).then(() => onSelect({ room: room.id }))}>Markierung entfernen</button>
     </>
   );
 }

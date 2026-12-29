@@ -5,10 +5,11 @@ import { OIDNDenoiser, TRANSMISSIVE_BACKGROUND_ENVIRONMENT, WebGPUPathTracer } f
 import { initUNetFromURL } from 'oidn-webgpu';
 import weightsUrl from 'oidn-weights/rt_hdr_alb_nrm.tza?url';
 import type { CameraPose } from '../../shared/camera.ts';
-import type { Project } from '../../shared/model.ts';
-import { bounds, outerCorners, sunPosition } from '../../shared/geometry.ts';
+import type { Marker, Project, Room } from '../../shared/model.ts';
+import { bounds, outerCorners, pointInPolygon, sunPosition } from '../../shared/geometry.ts';
+import { spotFromHit, type MarkerSpot } from '../../shared/markers.ts';
 import { applyPose, ViewControls } from './controls.ts';
-import { buildScene, type BuiltScene } from './build.ts';
+import { buildScene, toWorld, type BuiltScene } from './build.ts';
 import { furnitureMetals } from './furniture.ts';
 import { aluminium, steel } from './materials.ts';
 import type { SkyResult } from './sky.ts';
@@ -81,11 +82,19 @@ export interface RenderStatus {
 
 export interface Job { id: string; pose: CameraPose; width: number; height: number; samples: number; cutaway: boolean }
 
+/** Alles, was gebaut werden muss. Markierungen liegen nur über dem Bild. */
+const shape = (p: Project) => JSON.stringify(p.rooms.map(({ markers, ...room }) => room));
+
 const newShot = (stages: number): Shot => ({ stages, running: true, start: performance.now(), traced: 0, base: 0, progress: 0, end: null });
 
 export class Engine {
   onStatus: (s: RenderStatus) => void = () => {};
   onPick: (hit: { room?: string; wall?: string; opening?: string; furniture?: string } | null) => void = () => {};
+  /** Der nächste Klick setzt eine Markierung, statt auszuwählen. */
+  marking = false;
+  onMark: (spot: MarkerSpot | null) => void = () => {};
+  /** Blick, Bildgröße oder Szene haben sich geändert. */
+  onView: () => void = () => {};
   /** Möbel, deren Modell fehlt oder nicht ladbar ist. */
   onMissing: (names: string[]) => void = () => {};
   onPhotoError: (message: string) => void = () => {};
@@ -289,7 +298,7 @@ export class Engine {
     return this.enqueue(async () => {
       if (gen !== this.generation) return;
       const before = this.project;
-      const geometry = !before || !this.built || JSON.stringify(before.rooms) !== JSON.stringify(p.rooms);
+      const geometry = !before || !this.built || shape(before) !== shape(p);
       // Erst bauen, dann übernehmen: Scheitert der Aufbau, bleibt der vorige Stand gültig.
       const next = geometry ? await buildScene(p) : null;
       this.project = p;
@@ -472,6 +481,7 @@ export class Engine {
       r.setRenderTarget(null);
       this.rasterStale = false;
       void this.autoExpose('live');
+      this.onView();
     }
 
     if (this.shot?.running) this.trace(inside, this.shot);
@@ -648,6 +658,20 @@ export class Engine {
 
   get aspect() { return this.camera.aspect; }
 
+  /** Bildpunkt einer Markierung, oder null, wenn sie hinter der Kamera oder in einem anderen Raum liegt oder die Szene noch lädt. */
+  locate(room: Room, m: Marker): { x: number; y: number } | null {
+    const c = this.camera, el = this.renderer?.domElement;
+    if (!el || !this.built) return null;
+    if (this.controls.inside) {
+      const at: [number, number] = [c.position.x, -c.position.z], here = this.project?.rooms.find((r) => pointInPolygon(at, r.points));
+      if (here && here.id !== room.id) return null;
+    }
+    const v = new THREE.Vector3(...toWorld(m.position, m.height)).applyMatrix4(c.matrixWorldInverse);
+    if (v.z > -c.near) return null;
+    v.applyMatrix4(c.projectionMatrix);
+    return { x: ((v.x + 1) / 2) * el.clientWidth, y: ((1 - v.y) / 2) * el.clientHeight };
+  }
+
   private picking(el: HTMLElement) {
     let down: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; el.focus(); });
@@ -657,6 +681,12 @@ export class Engine {
       // Bei eingefangener Maus zählt das Fadenkreuz in der Bildmitte.
       ray.setFromCamera(this.controls.locked ? new THREE.Vector2() : new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
       const hit = ray.intersectObject(this.built.root, true).find((h) => h.object.userData.room && (h.object.visible || h.object.userData.opening || h.object.userData.furniture));
+      if (this.marking && e.button === 0) {
+        // Eine eingefangene Maus freigeben, damit sich die Notiz gleich eintippen lässt.
+        this.controls.release();
+        this.onMark(hit && this.project ? spotFromHit(this.project, hit.object.userData, [hit.point.x, -hit.point.z], hit.point.y) : null);
+        return;
+      }
       this.onPick(hit ? (hit.object.userData as { room: string; wall?: string; opening?: string; furniture?: string }) : null);
       if (e.pointerType === 'mouse' && e.button === 0) this.controls.capture();
     });

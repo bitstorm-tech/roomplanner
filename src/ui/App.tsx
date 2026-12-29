@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { resolveView, type CameraPose } from '../../shared/camera.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { signedArea, sunPosition } from '../../shared/geometry.ts';
+import { markerNumber, type MarkerSpot } from '../../shared/markers.ts';
 import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
 import { Inspector } from './Inspector.tsx';
+import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
 import { ProjectMenu } from './ProjectMenu.tsx';
@@ -15,7 +17,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
-  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
@@ -29,6 +31,15 @@ export function App() {
     }
   }, []);
 
+  /** Setzt eine Markierung und öffnet sie, damit die Notiz gleich folgen kann. */
+  const mark = useCallback(async (spot: MarkerSpot | null) => {
+    if (!spot) return setError({ text: 'Hier ist kein Raum. Klicke auf Boden, Wand, Decke oder ein Möbel.' });
+    const r = await run('add_marker', spot);
+    if (!r) return;
+    setMarking(false);
+    setSelection({ room: r.changed[0], marker: r.changed[1] });
+  }, [run]);
+
   useEffect(() => {
     const e = new Engine();
     engine.current = e;
@@ -36,6 +47,7 @@ export function App() {
     e.onStatus = setStatus;
     e.onLock = (on) => { unlockedAt.current = on ? Infinity : performance.now(); setLocked(on); };
     e.onPick = (h) => setSelection(h?.furniture ? { room: h.room, furniture: h.furniture } : h?.opening ? { room: h.room, opening: h.opening } : h?.wall ? { room: h.room, wall: h.wall } : h?.room ? { room: h.room } : {});
+    e.onMark = (spot) => void mark(spot);
     e.onMissing = (names) => setError({ text: `Das Modell fehlt oder lässt sich nicht laden: ${names.join(', ')}` });
     e.onPhotoError = (text) => setError({ text });
     ready.current = e.init(canvas.current!).then(() => e);
@@ -48,6 +60,8 @@ export function App() {
       }
       latest.current = s;
       setSnap(s);
+      // Erledigte Markierung abwählen, sonst träfe die Auswahl später eine neue mit derselben Nummer.
+      setSelection((x) => (x.marker && !s.project.rooms.some((r) => r.markers.some((m) => m.id === x.marker)) ? { room: x.room } : x));
       void ready.current!.then(async (en) => {
         await en.setProject(s.project);
         if (first && s.project.rooms.length) { framed.current = s.project.id; en.setPose(resolveView(s.project, { view: 'room', aspect: en.aspect })); }
@@ -64,20 +78,25 @@ export function App() {
     return () => { link.close(); void ready.current?.then((en) => en.dispose(), () => {}); };
   }, []);
 
+  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering', canMark = !!project?.rooms.length && !computing && (mode === 'plan' || !gpuError);
+  useEffect(() => { if (engine.current) engine.current.marking = marking; }, [marking]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input, select, textarea')) return;
+      if (e.key === 'Escape' && marking) return setMarking(false);
+      if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && canMark && !document.querySelector('dialog[open]')) { e.preventDefault(); setMarking((on) => !on); }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); void run(e.shiftKey ? 'redo' : 'undo'); }
       // Das Esc, das die eingefangene Maus freigibt, soll die Auswahl nicht aufheben.
       if (e.key === 'Escape' && e.timeStamp - unlockedAt.current > 300) setSelection({});
       if ((e.key === 'Delete' || e.key === 'Backspace') && selection.opening) { e.preventDefault(); void run('delete_opening', { opening: selection.opening }).then(() => setSelection({})); }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selection.furniture) { e.preventDefault(); void run('delete_furniture', { furniture: selection.furniture }).then(() => setSelection({ room: selection.room })); }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selection.marker) { e.preventDefault(); void run('delete_marker', { marker: selection.marker }).then(() => setSelection({ room: selection.room })); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [run, selection]);
+  }, [run, selection, marking, canMark]);
 
-  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering';
   const go = (m: Mode, room = selection.room) => {
     setMode(m);
     if (m !== 'plan' && project?.rooms.length) engine.current?.setPose(resolveView(project, { ...(m === 'room' ? { view: 'room', room } : { view: 'overview' }), aspect: engine.current.aspect }));
@@ -109,7 +128,7 @@ export function App() {
           {project?.rooms.map((r) => (
             <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>
               <button onClick={() => { setSelection({ room: r.id }); if (mode === 'room' && !computing) go('room', r.id); }}><span>{r.name}</span><i>{formatM(Math.abs(signedArea(r.points)))} m²</i></button>
-              {selection.room === r.id && r.openings.length + r.furniture.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}{r.furniture.map((f) => <li key={f.id}><button className={selection.furniture === f.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, furniture: f.id })}><span>{f.name}</span><i>{formatM(f.size[0])} × {formatM(f.size[2])}</i></button></li>)}</ul>}
+              {selection.room === r.id && r.openings.length + r.furniture.length + r.markers.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}{r.furniture.map((f) => <li key={f.id}><button className={selection.furniture === f.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, furniture: f.id })}><span>{f.name}</span><i>{formatM(f.size[0])} × {formatM(f.size[2])}</i></button></li>)}{r.markers.map((m) => <li key={m.id}><button className={selection.marker === m.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, marker: m.id })}><span>Markierung {markerNumber(m.id)}</span><i className="note">{m.note}</i></button></li>)}</ul>}
             </div>
           ))}
           <button className="add" onClick={() => setSelection({})}>Raum hinzufügen</button>
@@ -127,8 +146,9 @@ export function App() {
       </aside>
 
       <main>
-        <canvas ref={canvas} tabIndex={0} aria-label="3D-Ansicht" />
-        {mode === 'plan' && project && <Plan project={project} selection={selection} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
+        <canvas ref={canvas} className={marking ? 'marking' : ''} tabIndex={0} aria-label="3D-Ansicht" />
+        {mode !== 'plan' && project && engine.current && !gpuError && (status.mode === 'live' || marking) && <Markers engine={engine.current} project={project} selection={selection} onSelect={setSelection} />}
+        {mode === 'plan' && project && <Plan project={project} selection={selection} marking={marking} onMark={mark} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
         {project && !project.rooms.length && mode !== 'plan' && <div className="empty"><h1>Noch kein Raum</h1><p>Lege rechts den ersten Raum an oder lass einen Agenten nach deinen Maßen modellieren.</p></div>}
         {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
         <div className="top">
@@ -136,10 +156,12 @@ export function App() {
           {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} disabled={computing} onClick={() => go(m)}>{t}</button>)}
         </div>
         <div className="tools">
+          <button className="mark" aria-pressed={marking} disabled={!canMark} title="Zeigt einem Agenten, wo etwas hinsoll (Taste M)" onClick={() => setMarking(!marking)}>Markierung setzen</button>
           <button disabled={!snap?.history.canUndo} onClick={() => run('undo')}>Rückgängig</button>
           <button disabled={!snap?.history.canRedo} onClick={() => run('redo')}>Wiederholen</button>
           <button disabled={!project?.rooms.length || status.phase === 'job' || computing} onClick={save}>Bild speichern</button>
         </div>
+        {marking && <div className="hint-bar" role="status">{mode === 'plan' ? 'Klicke im Grundriss auf die Stelle, an die etwas hinsoll.' : 'Klicke auf Boden, Wand, Decke oder ein Möbel.'} Esc bricht ab.</div>}
         </div>
         {mode !== 'plan' && !!project?.rooms.length && !gpuError && <PhotoPanel s={status} inside={mode === 'room'} locked={locked} estimate={(q) => engine.current?.photoSeconds(q) ?? 0} onStart={(q) => engine.current?.startPhoto(q)} onCancel={() => engine.current?.cancelPhoto()} />}
         {locked && <div className="crosshair" aria-hidden="true" />}

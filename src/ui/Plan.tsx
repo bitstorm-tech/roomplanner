@@ -3,11 +3,12 @@ import type { Project, Vec2 } from '../../shared/model.ts';
 import { arcPath, flip, formatM, path, planGeometry } from '../../shared/floorplan.ts';
 import { bounds, dot, sub, wallFrame, wallIndex } from '../../shared/geometry.ts';
 import { placeAtWall } from '../../shared/furniture.ts';
-import { execute, getFurniture, getOpening, getWall, type CommandCall } from '../../shared/commands.ts';
+import { dragMarker, spotInPlan, type MarkerSpot } from '../../shared/markers.ts';
+import { execute, getFurniture, getMarker, getOpening, getWall, type CommandCall } from '../../shared/commands.ts';
 
-export interface Selection { room?: string; wall?: string; opening?: string; furniture?: string }
+export interface Selection { room?: string; wall?: string; opening?: string; furniture?: string; marker?: string }
 interface View { x: number; y: number; w: number; h: number }
-type Drag = { kind: 'pan'; start: Vec2; view: View } | { kind: 'wall' | 'opening' | 'furniture'; id: string; start: Vec2; call: CommandCall | null };
+type Drag = { kind: 'pan'; start: Vec2; view: View } | { kind: 'wall' | 'opening' | 'furniture' | 'marker'; id: string; start: Vec2; call: CommandCall | null };
 
 const snap = (v: number, s: number) => Math.round(v / s) * s;
 
@@ -27,8 +28,8 @@ function dropFurniture(project: Project, id: string, delta: Vec2, grid: number):
   return { command: 'update_furniture', args: hit ? { furniture: id, wall: hit.wall, offset: hit.offset } : { furniture: id, at: c.map((v) => Math.round(snap(v, grid) * 1e4) / 1e4) } };
 }
 
-/** Bearbeitbarer Grundriss: Wände, Öffnungen und Möbel lassen sich ziehen. */
-export function Plan({ project, selection, onSelect, onCommand }: { project: Project; selection: Selection; onSelect: (s: Selection) => void; onCommand: (c: CommandCall) => Promise<unknown> }) {
+/** Bearbeitbarer Grundriss: Wände, Öffnungen, Möbel und Markierungen lassen sich ziehen. Mit marking setzt der nächste Klick eine Markierung. */
+export function Plan({ project, selection, marking, onMark, onSelect, onCommand }: { project: Project; selection: Selection; marking: boolean; onMark: (spot: MarkerSpot | null) => void; onSelect: (s: Selection) => void; onCommand: (c: CommandCall) => Promise<unknown> }) {
   const svg = useRef<SVGSVGElement>(null), [size, setSize] = useState({ w: 800, h: 600 }), [view, setView] = useState<View | null>(null), drag = useRef<Drag | null>(null), [preview, setPreview] = useState<Project | null>(null);
   const shown = preview ?? project, g = useMemo(() => planGeometry(shown), [shown]);
 
@@ -71,6 +72,9 @@ export function Plan({ project, selection, onSelect, onCommand }: { project: Pro
       d.call = Math.abs(m) > 1e-6 ? { command: 'update_wall', args: { wall: d.id, move: m } } : null;
     } else if (d.kind === 'furniture') {
       d.call = Math.hypot(...delta) > px * 4 || d.call ? dropFurniture(project, d.id, delta, grid) : null;
+    } else if (d.kind === 'marker') {
+      const { room, marker } = getMarker(project, d.id);
+      d.call = Math.hypot(...delta) > px * 4 || d.call ? { command: 'update_marker', args: dragMarker(room, marker, delta, grid) } : null;
     } else {
       const { room, opening: o } = getOpening(project, d.id), f = wallFrame(room, wallIndex(room, o.wall)), max = f.length - o.width;
       const offset = Math.round(Math.min(max, Math.max(0, snap(o.offset + dot(delta, f.dir), grid))) * 1e4) / 1e4;
@@ -87,11 +91,12 @@ export function Plan({ project, selection, onSelect, onCommand }: { project: Pro
 
   const grid = v.w < 14 ? 0.5 : v.w < 40 ? 1 : 5, fs = 12 * px;
   return (
-    <svg ref={svg} className="plan" viewBox={`${v.x} ${v.y} ${v.w} ${v.h}`} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+    <svg ref={svg} className={marking ? 'plan marking' : 'plan'} viewBox={`${v.x} ${v.y} ${v.w} ${v.h}`} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+      onPointerDownCapture={(e) => { if (!marking || e.button !== 0) return; e.stopPropagation(); onMark(spotInPlan(project, at(e), e.shiftKey ? 0.01 : 0.05)); }}
       onPointerDown={(e) => { svg.current!.setPointerCapture(e.pointerId); drag.current = { kind: 'pan', start: [e.clientX, e.clientY], view: v }; onSelect({}); }}>
       <defs><pattern id="grid" width={grid} height={grid} patternUnits="userSpaceOnUse"><path d={`M${grid} 0H0V${grid}`} fill="none" stroke="var(--grid)" strokeWidth={px} /></pattern></defs>
       <rect x={v.x} y={v.y} width={v.w} height={v.h} fill="url(#grid)" />
-      {g.rooms.map((r) => <path key={r.id} d={path(r.polygon)} className={`p-room${selection.room === r.id && !selection.wall && !selection.opening && !selection.furniture ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); svg.current!.setPointerCapture(e.pointerId); drag.current = { kind: 'pan', start: [e.clientX, e.clientY], view: v }; onSelect({ room: r.id }); }} />)}
+      {g.rooms.map((r) => <path key={r.id} d={path(r.polygon)} className={`p-room${selection.room === r.id && !selection.wall && !selection.opening && !selection.furniture && !selection.marker ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); svg.current!.setPointerCapture(e.pointerId); drag.current = { kind: 'pan', start: [e.clientX, e.clientY], view: v }; onSelect({ room: r.id }); }} />)}
       {g.walls.map((w) => (
         <g key={w.id} className={`p-wall${selection.wall === w.id && !selection.opening ? ' on' : ''}`} onPointerDown={(e) => begin(e, { kind: 'wall', id: w.id, start: at(e), call: null }, { room: w.room, wall: w.id })}>
           {w.pieces.map((q, i) => <path key={i} d={path(q)} strokeWidth={px * 0.6} />)}
@@ -119,6 +124,17 @@ export function Plan({ project, selection, onSelect, onCommand }: { project: Pro
       })}
       {g.walls.filter((w) => w.label.length / px > 46).map((w) => { const [x, y] = flip(w.label.at); return <text key={w.id} x={x} y={y} fontSize={fs * 0.92} className="p-dim" transform={`rotate(${w.label.angle} ${x} ${y})`}>{formatM(w.label.length)}</text>; })}
       {g.rooms.map((r) => { const [x, y] = flip(r.label); return <g key={r.id} className="p-label"><text x={x} y={y - fs * 0.5} fontSize={fs * 1.2} className="name">{r.name}</text><text x={x} y={y + fs} fontSize={fs}>{formatM(r.area)} m²</text></g>; })}
+      {g.markers.map((m) => {
+        const [x, y] = flip(m.at);
+        return (
+          <g key={m.id} className={`p-mark${selection.marker === m.id ? ' on' : ''}`} onPointerDown={(e) => begin(e, { kind: 'marker', id: m.id, start: at(e), call: null }, { room: m.room, marker: m.id })}>
+            {m.note && <title>{m.note}</title>}
+            <circle cx={x} cy={y} r={px * 10} strokeWidth={px * 2} />
+            <text x={x} y={y} fontSize={fs} className="number">{m.number}</text>
+            {m.note && <text x={x + px * 15} y={y} fontSize={fs} strokeWidth={px * 5}>{m.note.length > 28 ? `${m.note.slice(0, 27)}…` : m.note}</text>}
+          </g>
+        );
+      })}
     </svg>
   );
 }

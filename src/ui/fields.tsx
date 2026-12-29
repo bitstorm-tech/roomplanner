@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 const show = (v: number, digits: number) => v.toFixed(digits).replace('.', ',');
 
@@ -52,6 +52,22 @@ export function Text({ label, value, onCommit }: { label: string; value: string;
   useEffect(() => setT(value), [value]);
   const commit = () => { if (t.trim() && t !== value) onCommit(t.trim()); else setT(value); };
   return <label className="field" htmlFor={id}><span>{label}</span><input id={id} value={t} onChange={(e) => setT(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} /></label>;
+}
+
+/** Mehrzeilige Notiz. Übernimmt bei Eingabetaste, Verlassen und wenn das Feld verschwindet. */
+export function Note({ label, value, placeholder, autoFocus, onCommit }: { label: string; value: string; placeholder?: string; autoFocus?: boolean; onCommit: (v: string) => void }) {
+  const [t, setT] = useState(value), open = useRef({ value, t, onCommit });
+  open.current = { ...open.current, t, onCommit };
+  useEffect(() => { open.current.value = value; setT(value); }, [value]);
+  const commit = () => {
+    const o = open.current, next = o.t.trim();
+    if (next === o.value) return;
+    // Sofort merken, damit Verlassen und Verschwinden nicht doppelt speichern.
+    o.value = next;
+    o.onCommit(next);
+  };
+  useEffect(() => commit, []);
+  return <textarea aria-label={label} rows={3} maxLength={500} value={t} placeholder={placeholder} autoFocus={autoFocus} onChange={(e) => setT(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }} />;
 }
 
 export function Color({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {

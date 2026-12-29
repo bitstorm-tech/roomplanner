@@ -1,5 +1,6 @@
 import type { Opening, Project, Room, Vec2 } from './model.ts';
 import { axes, footprint, wallBehind } from './furniture.ts';
+import { markerNumber } from './markers.ts';
 import { add, bounds, freeSegments, interiorPoint, mul, outerCorners, round, signedArea, wallFrame, wallHoles } from './geometry.ts';
 
 export interface PlanWall { id: string; room: string; pieces: Vec2[][]; label: { at: Vec2; angle: number; length: number } }
@@ -7,6 +8,8 @@ export interface PlanOpening { id: string; room: string; type: Opening['type']; 
 export interface PlanRoom { id: string; name: string; polygon: Vec2[]; area: number; label: Vec2 }
 
 export interface PlanFurniture { id: string; room: string; name: string; outline: Vec2[]; front: [Vec2, Vec2]; raised: boolean; label: { at: Vec2; angle: number; width: number; depth: number } }
+
+export interface PlanMarker { id: string; room: string; at: Vec2; number: string; note: string }
 
 /** Dreht Beschriftungen so, dass sie nie auf dem Kopf stehen. */
 const upright = (dir: Vec2) => {
@@ -18,7 +21,7 @@ const upright = (dir: Vec2) => {
 
 /** Zeichenelemente des Grundrisses, gemeinsam genutzt von Oberfläche und Server. */
 export function planGeometry(p: Project) {
-  const walls: PlanWall[] = [], openings: PlanOpening[] = [], rooms: PlanRoom[] = [], furniture: PlanFurniture[] = [];
+  const walls: PlanWall[] = [], openings: PlanOpening[] = [], rooms: PlanRoom[] = [], furniture: PlanFurniture[] = [], markers: PlanMarker[] = [];
   for (const room of p.rooms) {
     rooms.push({ id: room.id, name: room.name, polygon: room.points, area: Math.abs(signedArea(room.points)), label: interiorPoint(room.points) });
     const outer = outerCorners(p, room);
@@ -45,8 +48,9 @@ export function planGeometry(p: Project) {
       const line = [outline[3], outline[2]].map((q) => add(q, mul(front, -inset))) as [Vec2, Vec2];
       furniture.push({ id: f.id, room: room.id, name: f.name, outline, front: line, raised: f.elevation > 1, label: { at: f.position, angle: upright(right), width: f.size[0], depth: f.size[1] } });
     }
+    for (const m of room.markers) markers.push({ id: m.id, room: room.id, at: m.position, number: markerNumber(m.id), note: m.note });
   }
-  return { rooms, walls, openings, furniture };
+  return { rooms, walls, openings, furniture, markers };
 }
 
 function planOpening(room: Room, i: number, o: Opening, depth: number): PlanOpening {
@@ -104,6 +108,10 @@ export function floorplanSvg(p: Project, width = 1200): string {
   for (const r of g.rooms) {
     parts.push(text(add(r.label, [0, 0.11 * k]), r.name, 0.2, 'font-weight="600" fill="#1f2326"'));
     parts.push(text(add(r.label, [0, -0.13 * k]), `${r.id} · ${formatM(r.area)} m²`, 0.13, 'fill="#5a5f64"'));
+  }
+  for (const mk of g.markers) {
+    const [x, y] = flip(mk.at);
+    parts.push(`<circle cx="${x}" cy="${y}" r="${round(0.1 * k)}" fill="#b8430f" stroke="#ffffff" stroke-width="${round(0.018 * k)}"/>`, text(mk.at, mk.number, 0.12, 'font-weight="600" fill="#ffffff"'), text(add(mk.at, [0, -0.17 * k]), mk.id.split('.')[1], 0.1, 'fill="#b8430f"'));
   }
   // Nordpfeil und Maßstab
   const nx = b.maxX + m * 0.5, ny = b.maxY + m * 0.45;

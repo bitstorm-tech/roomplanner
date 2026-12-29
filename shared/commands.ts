@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { AssetLookup } from './assets.ts';
-import type { Finish, Furniture, Opening, Project, Room, Vec2, Wall } from './model.ts';
+import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } from './model.ts';
 import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
+import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import {
-  add, bounds, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
+  add, bounds, ceilingHeightAt, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
 
 export class CommandError extends Error {
@@ -65,9 +66,12 @@ const openingShared = {
 };
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
+const markerRef = z.string().describe('ID der Markierung, z. B. "wohnzimmer.marker1".');
 const assetRef = z.string().describe('Katalog-ID aus list_assets, z. B. "schrank-eiche".');
 const modelParams = z.record(z.string(), z.union([z.number(), z.string(), z.boolean(), z.null()])).optional();
 const furnitureShared = {
+  marker: markerRef.optional().describe('Statt wall oder at: an diese Markierung des Menschen setzen. An der Wand sitzt das Möbel mittig auf der Markierung, an der Decke hängt es darunter, sonst steht es darauf; dicht vor einer Wand rückt es mit der Rückseite heran. elevation, distance und rotation übersteuern das. Die Markierung ist danach erledigt und verschwindet.'),
+  keepMarker: z.boolean().optional().describe('Mit marker: true lässt die Markierung stehen, wenn dort noch mehr hinkommt.'),
   offset: z.number().min(-10).max(100).optional().describe('Mit wall: Abstand der linken Möbelkante vom linken Wandende, von innen gesehen. In Metern.'),
   offsetRight: z.number().min(-10).max(100).optional().describe('Alternativ: Abstand der rechten Möbelkante vom rechten Wandende. In Metern.'),
   align: z.enum(['left', 'center', 'right']).optional().describe('Alternativ zu offset: an der Wand ausrichten.'),
@@ -88,10 +92,13 @@ function unique(base: string, taken: (s: string) => boolean, sep = '-'): string 
   for (let i = 2; ; i++) if (!taken(`${base}${sep}${i}`)) return `${base}${sep}${i}`;
 }
 
-const nextId = (room: Room, prefix: string) => {
-  const used = new Set([...room.walls.map((w) => w.id), ...room.openings.map((o) => o.id), ...room.furniture.map((f) => f.id)]);
-  for (let i = 1; ; i++) if (!used.has(`${room.id}.${prefix}${i}`)) return `${room.id}.${prefix}${i}`;
+const nextId = (room: Room, prefix: string, from = 1) => {
+  const used = new Set([...room.walls.map((w) => w.id), ...room.openings.map((o) => o.id), ...room.furniture.map((f) => f.id), ...room.markers.map((m) => m.id)]);
+  for (let i = from; ; i++) if (!used.has(`${room.id}.${prefix}${i}`)) return `${room.id}.${prefix}${i}`;
 };
+
+/** Zählt über die offenen Markierungen hinaus weiter, damit eine neue nicht die Nummer einer eben erledigten vor ihnen bekommt. */
+const nextMarkerId = (room: Room) => nextId(room, 'marker', Math.max(0, ...room.markers.map((m) => Number(markerNumber(m.id)))) + 1);
 
 const listOr = (xs: string[], none: string) => (xs.length ? xs.join(', ') : none);
 
@@ -123,6 +130,14 @@ export function getFurniture(p: Project, ref: string): { room: Room; furniture: 
     if (furniture) return { room, furniture };
   }
   throw new CommandError('furniture_not_found', `Möbel "${ref}" ist nicht aufgestellt.`, `Aufgestellt: ${listOr(p.rooms.flatMap((r) => r.furniture.map((f) => f.id)), 'noch nichts – Modelle zeigt list_assets, aufstellen mit place_asset')}`);
+}
+
+export function getMarker(p: Project, ref: string): { room: Room; marker: Marker } {
+  for (const room of p.rooms) {
+    const marker = room.markers.find((m) => m.id === ref);
+    if (marker) return { room, marker };
+  }
+  throw new CommandError('marker_not_found', `Markierung "${ref}" gibt es nicht.`, `Offene Markierungen: ${listOr(p.rooms.flatMap((r) => r.markers.map((m) => m.id)), 'keine – der Mensch setzt sie in der App')}`);
 }
 
 function checkFinish(f: Finish, kind: SurfaceKind): Finish {
@@ -197,6 +212,41 @@ function placeFurniture(room: Room, f: Furniture, a: FurniturePosition, wall?: s
   if (a.rotation !== undefined) f.rotation = turn(a.rotation);
 }
 
+/** Wie placeFurniture, zusätzlich mit einer Markierung als Ziel. */
+function placeAnywhere(ctx: Ctx, room: Room, f: Furniture, { marker: ref, keepMarker, ...pos }: FurniturePosition & { marker?: string; keepMarker?: boolean }, wall?: string) {
+  if (!ref) return placeFurniture(room, f, pos, wall);
+  const { room: home, marker } = getMarker(ctx.project, ref);
+  if (home !== room) throw new CommandError('marker_wrong_room', `Markierung "${ref}" liegt in "${home.id}", nicht in "${room.id}".`, 'Das Möbel dort mit place_asset neu aufstellen und hier mit delete_furniture entfernen.');
+  if (wall || pos.at || pos.offset !== undefined || pos.offsetRight !== undefined || pos.align) throw new CommandError('ambiguous_position', 'Entweder marker angeben oder die Lage selbst bestimmen (wall, offset, offsetRight, align, at).');
+  const spot = furnitureSpot(room, marker, f.size), elevation = pos.elevation ?? spot.elevation;
+  if ('wall' in spot && pos.rotation === undefined) placeFurniture(room, f, { ...pos, offset: spot.offset, elevation }, spot.wall);
+  else placeFurniture(room, f, { ...pos, at: marker.position, elevation });
+  if (keepMarker) return;
+  room.markers = room.markers.filter((m) => m !== marker);
+  ctx.notes.push(`Markierung "${ref}" ist erledigt und wurde entfernt.`);
+}
+
+/** Prüft die Lage einer Markierung und übernimmt sie. Nur angegebene Werte ändern sich. */
+function placeMarker(room: Room, m: Marker, a: { wall?: string; offset?: number; at?: Vec2; height?: number }) {
+  if (a.wall && a.at) throw new CommandError('ambiguous_position', 'Entweder wall mit offset angeben oder at.');
+  if (!a.wall !== (a.offset === undefined)) throw new CommandError('position_required', 'wall und offset gehören zusammen.');
+  if (a.wall) {
+    const full = localWall(room, a.wall), f = wallFrame(room, room.walls.findIndex((w) => w.id === full));
+    if (a.offset! > f.length + EPS) throw new CommandError('marker_outside_room', `offset ${a.offset} m liegt hinter dem Ende der Wand "${full}".`, `offset muss zwischen 0 und ${round(f.length)} liegen.`);
+    m.position = add(f.start, mul(f.dir, a.offset!)).map((v) => round(v, 4)) as Vec2;
+  }
+  if (a.at) {
+    if (!inRoom(room, a.at)) throw new CommandError('marker_outside_room', `[${a.at.join(', ')}] liegt nicht im Raum "${room.id}".`);
+    // Messungenauigkeit: Was die Wand fast berührt, liegt auf ihr.
+    const near = nearestWall(room, a.at), f = near && near.distance <= TOUCH ? wallFrame(room, near.index) : null;
+    m.position = (f ? add(f.start, mul(f.dir, near!.offset)) : a.at).map((v) => round(v, 4)) as Vec2;
+  }
+  if (a.height !== undefined) m.height = a.height;
+  const free = ceilingHeightAt(room, m.position);
+  if (m.height > free + TOUCH) throw new CommandError('marker_outside_room', `Die Markierung läge auf ${round(m.height)} m, dort ist der Raum nur ${round(free)} m hoch.`);
+  m.height = round(Math.min(m.height, Math.max(0, free)), 4);
+}
+
 // ---------- Prüfung des Gesamtzustands ----------
 export function validate(p: Project): string[] {
   const warnings: string[] = [];
@@ -232,7 +282,7 @@ export function validate(p: Project): string[] {
     });
     // Eine Tür im Nachbarraum erschließt diesen Raum mit.
     if (!room.walls.some((_, i) => wallHoles(p, room, i).some((h) => h.opening.type !== 'window'))) warnings.push(`Raum "${room.id}" hat noch keine Tür und keinen Durchgang.`);
-    warnings.push(...furnitureWarnings(p, room));
+    warnings.push(...furnitureWarnings(p, room), ...markerWarnings(room));
   }
   for (let i = 0; i < p.rooms.length; i++)
     for (let j = i + 1; j < p.rooms.length; j++)
@@ -274,6 +324,8 @@ function keepOpenings(room: Room, change: () => void) {
     for (const o of room.openings) if (o.wall === w.id) o.offset = round(dot(sub(add(a.start, mul(a.dir, o.offset)), b.start), b.dir), 4);
   });
 }
+
+const keepContents = (room: Room, change: () => void) => keepMarkers(room, () => keepFurniture(room, change));
 
 /** Öffnungen, Schrägen und Oberflächen beim Teilen einer Wand auf die Teilstücke verteilen. */
 function insertVertices(room: Room, index: number, at: { s: number; out: number }[]) {
@@ -366,6 +418,7 @@ export const COMMANDS: Command[] = [
         slopes: [],
         openings: [],
         furniture: [],
+        markers: [],
         floor: checkFinish(a.floor ?? { material: 'oak-planks' }, 'floor'),
         wallFinish: checkFinish(a.wallFinish ?? { material: 'paint' }, 'wall'),
         ceiling: checkFinish(a.ceiling ?? { material: 'paint', color: '#f7f6f3' }, 'ceiling'),
@@ -412,12 +465,13 @@ export const COMMANDS: Command[] = [
         };
         room.points = room.points.map(spin);
         for (const f of room.furniture) { f.position = spin(f.position); f.rotation = turn(f.rotation + a.rotate); }
+        for (const m of room.markers) m.position = spin(m.position);
       }
       if (a.moveTo || a.moveBy) {
         const b = bounds(room.points), d = a.moveTo ? sub(a.moveTo, [b.minX, b.minY]) : a.moveBy!;
         const shift = (q: Vec2) => add(q, d).map((v) => round(v, 4)) as Vec2;
         room.points = room.points.map(shift);
-        for (const f of room.furniture) f.position = shift(f.position);
+        for (const x of [...room.furniture, ...room.markers]) x.position = shift(x.position);
       }
       ctx.changed.add(room.id);
     },
@@ -451,7 +505,7 @@ export const COMMANDS: Command[] = [
       const { room, wall, index } = getWall(ctx.project, a.wall), n = room.points.length;
       if (a.length !== undefined) {
         const f = wallFrame(room, index), d = mul(f.dir, a.length - f.length);
-        keepFurniture(room, () => keepOpenings(room, () => {
+        keepContents(room, () => keepOpenings(room, () => {
           shiftVertex(room, index + 1, d);
           // Folgewand parallel mitnehmen, damit rechte Winkel erhalten bleiben.
           if (n > 3) shiftVertex(room, index + 2, d);
@@ -459,7 +513,7 @@ export const COMMANDS: Command[] = [
       }
       if (a.move) {
         const f = wallFrame(room, index), d = mul(f.inward, -a.move);
-        keepFurniture(room, () => keepOpenings(room, () => {
+        keepContents(room, () => keepOpenings(room, () => {
           shiftVertex(room, index, d);
           shiftVertex(room, index + 1, d);
         }));
@@ -577,7 +631,7 @@ export const COMMANDS: Command[] = [
     name: 'place_asset',
     title: 'Möbel aufstellen',
     description:
-      'Stellt ein Modell aus dem Möbelkatalog in einen Raum, entweder an eine Wand (wall mit offset, offsetRight oder align, ohne Angabe mittig; die Rückseite zeigt zur Wand) oder frei (room mit at und rotation). Katalog-IDs liefert list_assets. ' +
+      'Stellt ein Modell aus dem Möbelkatalog in einen Raum: an eine Wand (wall mit offset, offsetRight oder align, ohne Angabe mittig; die Rückseite zeigt zur Wand), frei (room mit at und rotation) oder an eine Markierung des Menschen (marker). Katalog-IDs liefert list_assets. ' +
       'Gibt es das Modell noch nicht, erklärt die Fehlermeldung, wie es entsteht. Zusammenstöße mit Wänden, Türen, Dachschrägen und anderen Möbeln stehen in warnings.',
     input: z.strictObject({
       asset: assetRef,
@@ -591,13 +645,13 @@ export const COMMANDS: Command[] = [
     run(ctx, { asset, version, params, id: own, wall, room: ref, ...pos }) {
       // Zuerst das Modell: Fehlt es, ist das der wichtigste Hinweis.
       const model = ctx.assets.choose(asset, { version, params });
-      if (!wall && !(ref && pos.at)) throw new CommandError('position_required', 'Es fehlt, wo das Möbel stehen soll.', 'wall angeben oder room zusammen mit at.');
-      const room = wall ? getWall(ctx.project, wall).room : getRoom(ctx.project, ref!);
-      if (ref && getRoom(ctx.project, ref) !== room) throw new CommandError('wall_not_found', `Wand "${wall}" gehört nicht zum Raum "${ref}".`);
-      const taken = (s: string) => [...room.walls, ...room.openings, ...room.furniture].some((x) => x.id === s);
+      if (!wall && !pos.marker && !(ref && pos.at)) throw new CommandError('position_required', 'Es fehlt, wo das Möbel stehen soll.', 'wall angeben, room zusammen mit at oder marker.');
+      const room = wall ? getWall(ctx.project, wall).room : pos.marker ? getMarker(ctx.project, pos.marker).room : getRoom(ctx.project, ref!);
+      if (ref && getRoom(ctx.project, ref) !== room) throw wall ? new CommandError('wall_not_found', `Wand "${wall}" gehört nicht zum Raum "${ref}".`) : new CommandError('marker_wrong_room', `Markierung "${pos.marker}" gehört nicht zum Raum "${ref}".`);
+      const taken = (s: string) => [...room.walls, ...room.openings, ...room.furniture, ...room.markers].some((x) => x.id === s);
       if (own && taken(`${room.id}.${own}`)) throw new CommandError('id_taken', `Die ID "${room.id}.${own}" ist schon vergeben.`);
       const f: Furniture = { id: own ? `${room.id}.${own}` : unique(`${room.id}.${asset}`, taken), ...model, position: [0, 0], elevation: 0, rotation: 0 };
-      placeFurniture(room, f, pos, wall);
+      placeAnywhere(ctx, room, f, pos, wall);
       room.furniture.push(f);
       ctx.changed.add(room.id).add(f.id);
     },
@@ -611,7 +665,7 @@ export const COMMANDS: Command[] = [
     run(ctx, { furniture: ref, wall, version, params, ...pos }) {
       const { room, furniture: f } = getFurniture(ctx.project, ref);
       if (version !== undefined || params) changeModel(room, f, ctx.assets.choose(f.asset, { version, params, previous: f.params }));
-      placeFurniture(room, f, pos, wall);
+      placeAnywhere(ctx, room, f, pos, wall);
       ctx.changed.add(room.id).add(f.id);
     },
   }),
@@ -625,6 +679,60 @@ export const COMMANDS: Command[] = [
       const { room, furniture } = getFurniture(ctx.project, a.furniture);
       room.furniture = room.furniture.filter((f) => f !== furniture);
       ctx.changed.add(room.id).add(furniture.id);
+    },
+  }),
+
+  define({
+    name: 'add_marker',
+    title: 'Markierung setzen',
+    description: 'Setzt eine Markierung an eine Wand (wall mit offset) oder frei in den Raum (room mit at), jeweils mit height. Markierungen setzt normalerweise der Mensch in der App, um zu zeigen, wo etwas hinsoll; sie erscheinen nicht auf gerenderten Bildern. Als Agent nur verwenden, um dem Menschen Stellen vorzuschlagen.',
+    input: z.strictObject({
+      note: z.string().trim().max(500).default('').describe('Was hierhin soll, z. B. "Stehlampe mit schwarzem Schirm".'),
+      wall: wallRef.optional(),
+      offset: meters(0, 100, 'Mit wall: Abstand vom linken Wandende, von innen gesehen.').optional(),
+      room: roomRef.optional().describe('Raum-ID, nötig mit at.'),
+      at: vec2.optional().describe('Statt wall frei im Raum: [x, y].'),
+      height: meters(0, 20, 'Höhe über dem Boden.').default(0),
+    }),
+    run(ctx, { note, room: ref, ...pos }) {
+      if (!pos.wall && !(ref && pos.at)) throw new CommandError('position_required', 'Es fehlt, wo die Markierung sitzen soll.', 'wall zusammen mit offset angeben oder room zusammen mit at.');
+      const room = pos.wall ? getWall(ctx.project, pos.wall).room : getRoom(ctx.project, ref!), m: Marker = { id: nextMarkerId(room), note, position: [0, 0], height: 0 };
+      if (ref && getRoom(ctx.project, ref) !== room) throw new CommandError('wall_not_found', `Wand "${pos.wall}" gehört nicht zum Raum "${ref}".`);
+      placeMarker(room, m, pos);
+      room.markers.push(m);
+      ctx.changed.add(room.id).add(m.id);
+    },
+  }),
+
+  define({
+    name: 'update_marker',
+    title: 'Markierung ändern',
+    description: 'Ändert Notiz oder Lage einer Markierung innerhalb ihres Raums. Nur angegebene Felder ändern sich.',
+    input: z.strictObject({
+      marker: markerRef,
+      note: z.string().trim().max(500).optional(),
+      wall: wallRef.optional().describe('An diese Wand desselben Raums versetzen, zusammen mit offset.'),
+      offset: meters(0, 100, 'Mit wall: Abstand vom linken Wandende, von innen gesehen.').optional(),
+      at: vec2.optional().describe('Neue Lage [x, y] im Raum.'),
+      height: meters(0, 20, 'Höhe über dem Boden.').optional(),
+    }),
+    run(ctx, { marker: ref, note, ...pos }) {
+      const { room, marker } = getMarker(ctx.project, ref);
+      if (note !== undefined) marker.note = note;
+      if (Object.values(pos).some((v) => v !== undefined)) placeMarker(room, marker, pos);
+      ctx.changed.add(room.id).add(marker.id);
+    },
+  }),
+
+  define({
+    name: 'delete_marker',
+    title: 'Markierung entfernen',
+    description: 'Entfernt eine Markierung. Nach place_asset oder update_furniture mit marker geschieht das von selbst; sonst aufrufen, wenn der Wunsch an dieser Stelle auf andere Weise erfüllt ist.',
+    input: z.strictObject({ marker: markerRef }),
+    run(ctx, a) {
+      const { room, marker } = getMarker(ctx.project, a.marker);
+      room.markers = room.markers.filter((m) => m !== marker);
+      ctx.changed.add(room.id).add(marker.id);
     },
   }),
 

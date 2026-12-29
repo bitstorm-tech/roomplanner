@@ -79,6 +79,17 @@ export interface Furniture {
   rotation: number;
 }
 
+/** Vom Menschen gesetzte Stelle, an der ein Agent etwas platzieren soll. */
+export interface Marker {
+  id: string;
+  /** Was hierhin soll, in den Worten des Menschen. Darf leer sein. */
+  note: string;
+  /** Lage im Grundriss. */
+  position: Vec2;
+  /** Höhe über dem Boden. */
+  height: number;
+}
+
 export interface Room {
   id: string;
   name: string;
@@ -89,6 +100,7 @@ export interface Room {
   slopes: Slope[];
   openings: Opening[];
   furniture: Furniture[];
+  markers: Marker[];
   floor: Finish;
   wallFinish: Finish;
   ceiling: Finish;
@@ -122,7 +134,7 @@ export interface Project {
 
 /** Ergänzt Felder, die ältere gespeicherte Projekte noch nicht kennen. */
 export function upgradeProject(p: Project): Project {
-  return p.rooms.every((r) => r.furniture) ? p : { ...p, rooms: p.rooms.map((r) => ({ ...r, furniture: r.furniture ?? [] })) };
+  return p.rooms.every((r) => r.furniture && r.markers) ? p : { ...p, rooms: p.rooms.map((r) => ({ ...r, furniture: r.furniture ?? [], markers: r.markers ?? [] })) };
 }
 
 export function emptyProject(id: string, name: string): Project {

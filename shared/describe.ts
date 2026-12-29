@@ -1,5 +1,6 @@
 import type { Project } from './model.ts';
 import { describeFurniture, wallBehind } from './furniture.ts';
+import { describeMarker, summarizeMarker } from './markers.ts';
 import { bounds, ceilingPieces, freeSegments, neighborsOf, round, signedArea, sunPosition, wallFacing, wallFrame, wallHoles, wallTop } from './geometry.ts';
 
 const wallLabel = (facing: string) => `${facing}wand`;
@@ -47,6 +48,7 @@ export function describeProject(p: Project) {
         }),
         openings: room.openings,
         furniture: room.furniture.map((f) => describeFurniture(room, f)),
+        markers: room.markers.map((m) => describeMarker(room, m)),
       };
     }),
   };
@@ -65,5 +67,6 @@ export function summarize(p: Project) {
       const b = wallBehind(r, f), place = b ? `an ${r.walls[b.index].id}, offset ${round(b.offset)}` : `Mitte [${f.position.map((v) => round(v)).join(', ')}], Drehung ${f.rotation}°`;
       return `${f.id} (${f.name}, ${f.size.map((v) => round(v)).join(' × ')} m): ${place}${f.elevation ? `, Unterkante ${f.elevation}` : ''}`;
     }),
+    markers: r.markers.map((m) => summarizeMarker(r, m)),
   }));
 }
