@@ -13,15 +13,45 @@ const change = (p: Project, x: Surface, key: string, v: number) => run([dim(p, x
 
 describe('Maße einer Wand', () => {
   it('verschiebt die Nachbarwand, der die Stelle näher liegt', () => {
-    const right: Surface = { room: 'a', wall: 'a.w2', at: [4, 4, 1.2] }, left: Surface = { room: 'a', wall: 'a.w2', at: [1, 4, 1.2] };
+    const right: Surface = { room: 'a', wall: 'a.w2', at: [4, 4, 0.5] }, left: Surface = { room: 'a', wall: 'a.w2', at: [1, 4, 0.5] };
     expect(dimensionsOf(base, right).map((d) => [d.label, d.value])).toEqual([['Länge', 5], ['Raumhöhe', 2.5]]);
-    expect(dim(base, right, 'length')).toMatchObject({ from: [0, 4, 1.2], to: [5, 4, 1.2] });
-    expect(dim(base, left, 'length')).toMatchObject({ from: [5, 4, 1.2], to: [0, 4, 1.2] });
+    expect(dim(base, right, 'length')).toMatchObject({ from: [0, 4, 0.5], to: [5, 4, 0.5] });
+    expect(dim(base, left, 'length')).toMatchObject({ from: [5, 4, 0.5], to: [0, 4, 0.5] });
     const r = change(base, right, 'length', 5.5).rooms[0], l = change(base, left, 'length', 5.5).rooms[0];
     expect([Math.min(...r.points.map((q) => q[0])), Math.max(...r.points.map((q) => q[0]))]).toEqual([0, 5.5]);
     expect([Math.min(...l.points.map((q) => q[0])), Math.max(...l.points.map((q) => q[0]))]).toEqual([-0.5, 5]);
     // Das Fenster bleibt an seinem Platz im Raum.
     expect([r.openings[0].offset, l.openings[0].offset]).toEqual([2, 2.5]);
+  });
+
+  it('misst neben einer Öffnung nur bis zu deren Kante', () => {
+    const left: Surface = { room: 'a', wall: 'a.w2', at: [0.5, 4, 1.4] }, right: Surface = { room: 'a', wall: 'a.w2', at: [4, 4, 1.4] };
+    expect(dimensionsOf(base, left).map((d) => [d.label, d.value])).toEqual([['Abstand', 2], ['Raumhöhe', 2.5]]);
+    expect(dim(base, left, 'gap')).toMatchObject({ from: [0, 4, 1.4], to: [2, 4, 1.4] });
+    expect(dim(base, right, 'gap')).toMatchObject({ from: [5, 4, 1.4], to: [3.2, 4, 1.4] });
+    // Unter und über dem Fenster ist die Wand durchgehend.
+    for (const z of [0.5, 2.2]) expect(dim(base, { ...left, at: [0.5, 4, z] }, 'length').value).toBe(5);
+    expect(change(base, left, 'gap', 1.5).rooms[0].openings[0].offset).toBe(1.5);
+    expect(change(base, right, 'gap', 1).rooms[0].openings[0].offset).toBeCloseTo(2.8);
+    // Rückt das Fenster über die ausgewählte Stelle, bleibt dasselbe Maß stehen.
+    expect(dim(change(base, left, 'gap', 0.4), left, 'gap').value).toBeCloseTo(0.4);
+  });
+
+  it('verschiebt zwischen zwei Öffnungen die nähere', () => {
+    const p = run([c('add_opening', { type: 'window', wall: 'a.w2', width: 0.5, height: 1, sill: 0.9, offset: 4 })], base), x: Surface = { room: 'a', wall: 'a.w2', at: [3.9, 4, 1.4] };
+    expect(dim(p, x, 'gap').value).toBeCloseTo(0.8);
+    expect(change(p, x, 'gap', 0.6).rooms[0].openings.map((o) => o.offset)).toEqual([2, 3.8]);
+    expect(change(p, { ...x, at: [3.3, 4, 1.4] }, 'gap', 0.6).rooms[0].openings.map((o) => o.offset)).toEqual([2.2, 4]);
+  });
+
+  it('beachtet auch Öffnungen, die zum Nachbarraum gehören', () => {
+    // b liegt nördlich von a, das Fenster steckt in dessen Südwand: von a aus 1 m vom linken Wandende.
+    const p = run([c('create_room', { name: 'B', id: 'b', points: [[0, 4.1], [0, 7], [5, 7], [5, 4.1]] }), c('add_opening', { type: 'window', style: 'glass-block', wall: 'b.w4', width: 1, height: 0.5, sill: 1.7, offset: 3 })], run([c('delete_opening', { opening: win })], base));
+    const x: Surface = { room: 'a', wall: 'a.w2', at: [0.5, 4, 1.9] };
+    expect(dim(p, x, 'gap')).toMatchObject({ from: [0, 4, 1.9], to: [1, 4, 1.9], value: 1 });
+    const q = change(p, x, 'gap', 0.8);
+    expect(dim(q, x, 'gap').value).toBeCloseTo(0.8);
+    expect(q.rooms[1].openings[0].offset).toBeCloseTo(3.2);
   });
 
   it('ändert die Raumhöhe', () => {

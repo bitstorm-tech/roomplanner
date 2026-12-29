@@ -74,7 +74,7 @@ In der Raumansicht zeigt die Fläche unter dem Punkt in der Bildmitte ihre Maße
 2. Wert eintippen, mit Tab zum nächsten Maß.
 3. Die Eingabetaste übernimmt und kehrt zum Umsehen zurück, Esc verwirft.
 
-Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer durch den Raum ist das die Wand, die der angeschauten Stelle näher liegt. In der Modellansicht genügt ein Klick auf die Fläche.
+Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer durch den Raum ist das die Wand, die der angeschauten Stelle näher liegt. Liegt auf der angeschauten Höhe eine Tür oder ein Fenster in der Wand, reicht das waagerechte Maß nur bis zu dessen Kante und verschiebt die Öffnung; darüber und darunter gilt die ganze Wandlänge. In der Modellansicht genügt ein Klick auf die Fläche.
 
 **Bemaßung (B)** schaltet die Maße ein und aus, auch mit der Taste `B` beim Umsehen. Ausgeschaltet wählt ein Klick die Fläche nur aus, die Maus bleibt eingefangen.
 

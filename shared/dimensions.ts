@@ -1,6 +1,6 @@
 import type { CommandCall } from './commands.ts';
 import type { Project, Room, Vec2, Vec3 } from './model.ts';
-import { add, ceilingHeightAt, cross, dot, EPS, len, mul, pointInPolygon, round, sub, wallFacing, wallFrame, wallIndex, wallTop } from './geometry.ts';
+import { add, ceilingHeightAt, cross, dot, EPS, len, mul, pointInPolygon, round, sub, wallFacing, wallFrame, wallHoles, wallIndex, wallTop, type WallHole } from './geometry.ts';
 
 /** Angeschaute oder ausgewählte Fläche. at ist die getroffene Stelle; fehlt sie, gilt die Mitte der Öffnung. */
 export interface Surface { room?: string; wall?: string; opening?: string; furniture?: string; marker?: string; part?: string; at?: Vec3 }
@@ -67,9 +67,37 @@ function heightAt(room: Room, at: Vec2, own?: string): Dimension {
   };
 }
 
+/** Freies Wandstück an der Stelle s, waagerecht auf der Höhe z gemessen. Ohne Öffnung endet es am Wandende. */
+function clearSpan(p: Project, room: Room, index: number, s: number, z: number) {
+  const spans: { from: number; to: number; before?: WallHole; after?: WallHole }[] = [], length = wallFrame(room, index).length;
+  let from = 0, before: WallHole | undefined;
+  for (const h of wallHoles(p, room, index)) {
+    if (z <= h.bottom || z >= h.top) continue;
+    if (h.from > from + EPS) spans.push({ from, to: h.from, before, after: h });
+    if (h.to > from) { from = h.to; before = h; }
+  }
+  if (length > from + EPS) spans.push({ from, to: length, before });
+  // Nach einer Änderung kann die ausgewählte Stelle in der verschobenen Öffnung liegen: dann zählt das nächste Stück.
+  const away = (x: { from: number; to: number }) => Math.max(x.from - s, s - x.to, 0);
+  return spans.length ? spans.reduce((a, b) => (away(b) < away(a) ? b : a)) : null;
+}
+
+/** Verschiebt eine Öffnung um delta entlang der Wand, von diesem Raum aus gesehen nach rechts. */
+function moveHole(h: WallHole, delta: number): CommandCall {
+  // Der Nachbarraum misst von der anderen Seite, also in Gegenrichtung.
+  return { command: 'update_opening', args: { opening: h.opening.id, offset: round(h.opening.offset + (h.own ? delta : -delta), 4) } };
+}
+
 function ofWall(p: Project, room: Room, index: number, at: Vec3): Dimension[] {
   const f = wallFrame(room, index), n = room.points.length, id = room.walls[index].id, prev = (index - 1 + n) % n;
   const s = clamp(dot(sub([at[0], at[1]], f.start), f.dir), 0, f.length), z = clamp(at[2], 0, Math.max(0, Math.min(...wallTop(room, index).map((t) => t[1])) - 0.05));
+  const height = heightAt(room, add(f.start, mul(f.dir, s)), id), span = clearSpan(p, room, index, s, z);
+  if (span && (span.before || span.after)) {
+    const { before, after } = span, value = span.to - span.from, a = lift(add(f.start, mul(f.dir, span.from)), z), b = lift(add(f.start, mul(f.dir, span.to)), z);
+    // Zwischen zwei Öffnungen bewegt sich die nähere.
+    const left = !!before && (!after || s - span.from < span.to - s), hole = (left ? before : after)!;
+    return [{ key: 'gap', label: 'Abstand', hint: 'Verschiebt die ganze Öffnung', from: left ? b : a, to: left ? a : b, value, min: 0, call: (v) => moveHole(hole, left ? value - v : v - value) }, height];
+  }
   // Links geht nur, wo die Nachbarwand im rechten Winkel anschließt: Sonst würde sich diese Wand mitdrehen.
   const left = s < f.length / 2 && Math.abs(dot(f.dir, wallFrame(room, prev).inward)) > 0.9999, a = lift(f.start, z), b = lift(f.end, z), moving = left ? prev : (index + 1) % n;
   return [
@@ -77,7 +105,7 @@ function ofWall(p: Project, room: Room, index: number, at: Vec3): Dimension[] {
       key: 'length', label: 'Länge', hint: `Verschiebt die ${wallFacing(room, moving, p.site.north)}wand`, from: left ? b : a, to: left ? a : b, value: f.length, min: MIN_ROOM,
       call: (v) => (left ? moveWall(room, prev, v - f.length) : { command: 'update_wall', args: { wall: id, length: v } }),
     },
-    heightAt(room, add(f.start, mul(f.dir, s)), id),
+    height,
   ];
 }
 
