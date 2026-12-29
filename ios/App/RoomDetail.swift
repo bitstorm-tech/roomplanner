@@ -12,6 +12,8 @@ struct RoomDetail: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var record: ScanRecord
     @FocusState private var focus: Field?
+    @State private var deletingCloud = false
+    @State private var cloud: (url: URL, bytes: Int)?
 
     var body: some View {
         let plan = record.adjusted, scanned = record.plan.corners.wallLengths, lengths = plan.corners.wallLengths
@@ -55,6 +57,15 @@ struct RoomDetail: View {
                     }
 
                     Section("Raum") { TextField("Name", text: $record.name) }
+
+                    if let cloud {
+                        Section {
+                            LabeledContent("Größe", value: CloudFile.size(cloud.bytes))
+                            Button("Punktwolke löschen", role: .destructive) { deletingCloud = true }
+                        } header: { Text("Punktwolke") } footer: {
+                            Text("Alle Messpunkte des LiDAR, auch von Vorsprüngen und Möbeln. Der Grundriss braucht sie nicht.")
+                        }
+                    }
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
@@ -67,6 +78,10 @@ struct RoomDetail: View {
                 if focus == nil { shareMenu } else { Button("Fertig") { focus = nil } }
             }
         }
+        .onAppear { cloud = store.cloud(of: record) }
+        .confirmationDialog("Punktwolke löschen?", isPresented: $deletingCloud, titleVisibility: .visible) {
+            Button("Löschen", role: .destructive) { store.deleteCloud(of: record); cloud = store.cloud(of: record) }
+        } message: { Text("Grundriss und Lasermaße bleiben erhalten.") }
         .onChange(of: record) { store.update(record) }
         .onChange(of: scenePhase) { if scenePhase != .active { focus = nil } }
     }
@@ -116,10 +131,11 @@ struct RoomDetail: View {
     }
 
     private var shareMenu: some View {
-        let file = ScanFile(record)
+        let file = ScanFile(record), name = String(file.fileName.dropLast(".raumscan.json".count))
         return Menu {
-            ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, data: (try? file.data) ?? Data()), preview: SharePreview(record.name))
-            ShareLink("Rohdaten des Scans", item: SharedFile(name: "\(file.fileName.dropLast(".raumscan.json".count)).rohdaten.json", data: (try? JSONEncoder().encode(record.raw)) ?? Data()), preview: SharePreview("Rohdaten \(record.name)"))
+            ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, content: .data((try? file.data) ?? Data())), preview: SharePreview(record.name))
+            ShareLink("Rohdaten des Scans", item: SharedFile(name: "\(name).rohdaten.json", content: .data((try? JSONEncoder().encode(record.raw)) ?? Data())), preview: SharePreview("Rohdaten \(record.name)"))
+            if let cloud { ShareLink("Punktwolke (\(CloudFile.size(cloud.bytes)))", item: SharedFile(name: "\(name).ply", content: .file(cloud.url)), preview: SharePreview("Punktwolke \(record.name)")) }
         } label: { Label("Teilen", systemImage: "square.and.arrow.up") }
     }
 
@@ -183,15 +199,27 @@ private struct MeasureRow: View {
 
 /// Datei, die beim Teilen ihren Namen behält.
 struct SharedFile: Transferable {
-    let name: String, data: Data
+    enum Content { case data(Data), file(URL) }
+    let name: String, content: Content
+
+    private static let folder = URL.temporaryDirectory.appending(path: "teilen")
+
+    /// Entfernt die Kopien früherer Weitergaben.
+    static func clear() { try? FileManager.default.removeItem(at: folder) }
 
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .json) { file in
-            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appending(path: file.name)
-            try file.data.write(to: url)
-            return SentTransferredFile(url)
+        FileRepresentation(exportedContentType: .json) { try $0.export() }.exportingCondition { $0.name.hasSuffix(".json") }
+        FileRepresentation(exportedContentType: .data) { try $0.export() }.exportingCondition { !$0.name.hasSuffix(".json") }
+    }
+
+    private func export() throws -> SentTransferredFile {
+        let folder = Self.folder.appending(path: UUID().uuidString), url = folder.appending(path: name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        switch content {
+        case let .data(data): try data.write(to: url)
+        // Auf APFS belegt die Kopie keinen zusätzlichen Speicher.
+        case let .file(source): try FileManager.default.copyItem(at: source, to: url)
         }
+        return SentTransferredFile(url)
     }
 }

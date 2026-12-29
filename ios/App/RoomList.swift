@@ -34,17 +34,17 @@ struct RoomList: View {
                 if let record = store.records.first(where: { $0.id == id }) { RoomDetail(record: record) }
             }
             .fullScreenCover(isPresented: $scanning) {
-                ScanScreen { raw in path = [try store.add(raw).id] }
+                ScanScreen { scan in path = [try store.add(scan.raw, cloud: scan.cloud).id] }
             }
             .confirmationDialog("„\(deleting?.name ?? "")“ löschen?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible, presenting: deleting) { record in
                 Button("Löschen", role: .destructive) { store.delete(record) }
-            } message: { _ in Text("Scan und Lasermaße gehen verloren.") }
+            } message: { _ in Text("Scan, Punktwolke und Lasermaße gehen verloren.") }
             .alert("Fehler", isPresented: Binding { store.error != nil } set: { if !$0 { store.error = nil } }) {} message: { Text(store.error ?? "") }
         }
     }
 
     private func openExample() {
-        do { path = [try store.add(.example, name: "Beispielraum").id] } catch { store.error = error.localizedDescription }
+        do { path = [try store.add(.example, cloud: CloudFile(data: PointCloud(wallsOf: .example).ply()), name: "Beispielraum").id] } catch { store.error = error.localizedDescription }
     }
 }
 
