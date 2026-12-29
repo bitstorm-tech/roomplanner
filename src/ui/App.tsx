@@ -12,6 +12,7 @@ import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
 import { ProjectMenu } from './ProjectMenu.tsx';
+import { ScanPanel, scanCall, useScanPreview, type ScanDraft } from './ScanPanel.tsx';
 
 type Mode = 'plan' | 'model' | 'room';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -20,7 +21,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
   const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus'), [bare, setBare] = useState(false);
-  const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
+  const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), scanRoom = useRef<string | null>(null), [draft, setDraft] = useState<ScanDraft | null>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
     try {
@@ -81,7 +82,7 @@ export function App() {
     return () => { link.close(); void ready.current?.then((en) => en.dispose(), () => {}); };
   }, []);
 
-  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering', canMark = !!project?.rooms.length && !computing && (mode === 'plan' || !gpuError), canMeasure = canMark && mode !== 'plan';
+  const project = snap?.project, computing = status.phase === 'loading' || status.phase === 'compiling' || status.phase === 'rendering', canMark = !!project?.rooms.length && !computing && !draft && (mode === 'plan' || !gpuError), canMeasure = canMark && mode !== 'plan';
   const toggleMeasuring = useCallback(() => {
     setMeasuring((on) => !on);
     // Beim Wiedereinschalten soll kein Eingabefeld den Fokus an sich ziehen.
@@ -93,7 +94,7 @@ export function App() {
   }, [measuring]);
   useEffect(() => { if (engine.current) engine.current.marking = marking; }, [marking]);
 
-  const canBare = !!project && !computing && (bare || project.rooms.some((r) => r.furniture.length > 0));
+  const canBare = !!project && !computing && !draft && (bare || project.rooms.some((r) => r.furniture.length > 0));
   const toggleBare = useCallback(() => {
     setBare((on) => !on);
     // Ein unsichtbares Möbel soll nicht ausgewählt bleiben, sonst träfe es die Entf-Taste.
@@ -104,9 +105,16 @@ export function App() {
   useEffect(() => { if (selection.furniture) setBare(false); }, [selection.furniture]);
   const planned = useMemo(() => (project && bare ? { ...project, rooms: project.rooms.map((r) => ({ ...r, furniture: [] })) } : project), [project, bare]);
 
+  const fitting = draft && draft.project === project?.id ? draft : null, preview = useScanPreview(project, fitting);
+  // Raum gelöscht oder anderes Projekt geöffnet: Der Vergleich hat kein Ziel mehr.
+  useEffect(() => { if (draft && project && !preview) setDraft(null); }, [draft, project, preview]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).matches('input, select, textarea')) return;
+      if (e.key === 'Escape' && draft) return setDraft(null);
+      // Solange ein Scan zur Ansicht liegt, soll keine Taste den Raum darunter ändern.
+      if (draft) return;
       if (e.key === 'Escape' && marking) return setMarking(false);
       if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey && canMark && !document.querySelector('dialog[open]')) { e.preventDefault(); setMarking((on) => !on); }
       if (e.key.toLowerCase() === 'b' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && canMeasure && !document.querySelector('dialog[open]')) { e.preventDefault(); toggleMeasuring(); }
@@ -120,16 +128,28 @@ export function App() {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [run, selection, marking, canMark, canMeasure, toggleMeasuring, canBare, toggleBare]);
+  }, [run, draft, selection, marking, canMark, canMeasure, toggleMeasuring, canBare, toggleBare]);
 
-  /** Datei aus der iPhone-App "Raumscan" als neuen Raum übernehmen und im Grundriss zeigen. */
-  const importScan = async (file: File) => {
-    const scan = await file.text().then(JSON.parse).catch(() => null);
+  /** Datei der iPhone-App "Raumscan" wählen, für einen neuen Raum oder als Ersatz für einen vorhandenen. */
+  const chooseScan = (room: string | null) => { scanRoom.current = room; scanFile.current?.click(); };
+  const openScan = async (file: File) => {
+    const scan = await file.text().then(JSON.parse).catch(() => null), room = scanRoom.current;
     if (scan?.format !== 'raumplaner-scan') return setError({ text: `„${file.name}“ ist kein Raumscan.`, hint: 'Gebraucht wird die Datei mit der Endung .raumscan.json aus der iPhone-App.' });
+    if (room && project) {
+      setMarking(false);
+      setMode('plan');
+      return setDraft({ project: project.id, room, scan, turn: 0, openings: 'scan' });
+    }
     const r = await run('import_scan', scan);
     if (!r) return;
     setMode('plan');
     setSelection({ room: r.changed[0] });
+  };
+
+  const applyScan = async () => {
+    if (!draft) return;
+    const c = scanCall(draft);
+    if (await run(c.command, c.args)) { setSelection({ room: draft.room }); setDraft(null); }
   };
 
   const go = (m: Mode, room = selection.room) => {
@@ -166,9 +186,9 @@ export function App() {
               {selection.room === r.id && r.openings.length + r.furniture.length + r.markers.length > 0 && <ul>{r.openings.map((o) => <li key={o.id}><button className={selection.opening === o.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, opening: o.id })}>{o.type === 'door' ? 'Tür' : o.type === 'window' ? 'Fenster' : 'Durchgang'}<i>{formatM(o.width)} × {formatM(o.height)}</i></button></li>)}{r.furniture.map((f) => <li key={f.id}><button className={selection.furniture === f.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, furniture: f.id })}><span>{f.name}</span><i>{formatM(f.size[0])} × {formatM(f.size[2])}</i></button></li>)}{r.markers.map((m) => <li key={m.id}><button className={selection.marker === m.id ? 'on' : ''} onClick={() => setSelection({ room: r.id, marker: m.id })}><span>Markierung {markerNumber(m.id)}</span><i className="note">{m.note}</i></button></li>)}</ul>}
             </div>
           ))}
-          <button className="add" onClick={() => setSelection({})}>Raum hinzufügen</button>
-          <button className="add" disabled={!project} onClick={() => scanFile.current?.click()}>Scan importieren</button>
-          <input ref={scanFile} type="file" accept=".json,application/json" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importScan(file); }} />
+          <button className="add" disabled={!!draft} onClick={() => setSelection({})}>Raum hinzufügen</button>
+          <button className="add" disabled={!project || !!draft} onClick={() => chooseScan(null)}>Scan importieren</button>
+          <input ref={scanFile} type="file" accept=".json,application/json" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void openScan(file); }} />
         </nav>
         {day && (
           <div className="light">
@@ -186,20 +206,21 @@ export function App() {
         <canvas ref={canvas} className={marking ? 'marking' : ''} tabIndex={0} aria-label="3D-Ansicht" />
         {mode !== 'plan' && project && engine.current && !gpuError && (status.mode === 'live' || marking) && <Markers engine={engine.current} project={project} selection={selection} onSelect={setSelection} />}
         {mode !== 'plan' && project && engine.current && !gpuError && status.mode === 'live' && measuring && !marking && <Dimensions engine={engine.current} project={project} selection={selection} locked={locked} onCommand={(c) => run(c.command, c.args as object)} />}
-        {mode === 'plan' && planned && <Plan project={planned} selection={selection} marking={marking} onMark={mark} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
+        {preview && <Plan project={preview.project} selection={{}} marking={false} ghost={preview.ghost} onMark={() => {}} onSelect={() => {}} onCommand={async () => {}} />}
+        {mode === 'plan' && planned && !preview && <Plan project={planned} selection={selection} marking={marking} onMark={mark} onSelect={setSelection} onCommand={(c) => run(c.command, c.args as object)} />}
         {project && !project.rooms.length && mode !== 'plan' && <div className="empty"><h1>Noch kein Raum</h1><p>Lege rechts den ersten Raum an oder lass einen Agenten nach deinen Maßen modellieren.</p></div>}
         {gpuError && mode !== 'plan' && <div className="empty"><h1>3D-Ansicht nicht verfügbar</h1><p>{gpuError} Der Grundriss funktioniert trotzdem. Für das Bild wird Chrome, Edge oder Safari 26 benötigt.</p></div>}
         <div className="top">
         <div className="bar" role="tablist" aria-label="Ansicht">
-          {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} disabled={computing} onClick={() => go(m)}>{t}</button>)}
+          {([['room', 'Raum'], ['model', 'Modell'], ['plan', 'Grundriss']] as [Mode, string][]).map(([m, t]) => <button key={m} role="tab" aria-selected={mode === m} disabled={computing || !!draft} onClick={() => go(m)}>{t}</button>)}
         </div>
         <div className="tools">
           <button className="mark" aria-pressed={marking} disabled={!canMark} aria-keyshortcuts="M" title="Zeigt einem Agenten, wo etwas hinsoll" onClick={() => setMarking(!marking)}>Markierung setzen (M)</button>
           <button className="measure" aria-pressed={measuring} disabled={!canMeasure} aria-keyshortcuts="B" title={mode === 'plan' ? 'Nur in der 3D-Ansicht' : 'Zeigt die Maße der angeschauten Fläche und macht sie änderbar'} onClick={toggleMeasuring}>Bemaßung (B)</button>
           <button className="bare" aria-pressed={bare} disabled={!canBare} aria-keyshortcuts="N" title={canBare || computing ? 'Blendet alle Möbel aus' : 'Noch keine Möbel aufgestellt'} onClick={toggleBare}>Nackter Raum (N)</button>
-          <button disabled={!snap?.history.canUndo} onClick={() => run('undo')}>Rückgängig</button>
-          <button disabled={!snap?.history.canRedo} onClick={() => run('redo')}>Wiederholen</button>
-          <button disabled={!project?.rooms.length || status.phase === 'job' || computing} onClick={save}>Bild speichern</button>
+          <button disabled={!snap?.history.canUndo || !!draft} onClick={() => run('undo')}>Rückgängig</button>
+          <button disabled={!snap?.history.canRedo || !!draft} onClick={() => run('redo')}>Wiederholen</button>
+          <button disabled={!project?.rooms.length || status.phase === 'job' || computing || !!draft} onClick={save}>Bild speichern</button>
         </div>
         {marking && <div className="hint-bar" role="status">{mode === 'plan' ? 'Klicke im Grundriss auf die Stelle, an die etwas hinsoll.' : 'Klicke auf Boden, Wand, Decke oder ein Möbel.'} Esc bricht ab.</div>}
         </div>
@@ -208,7 +229,7 @@ export function App() {
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
 
-      <aside className="right">{project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} />}</aside>
+      <aside className="right">{fitting && preview && project ? <ScanPanel project={project} draft={fitting} preview={preview} onChange={setDraft} onApply={applyScan} onCancel={() => setDraft(null)} /> : project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} onScan={chooseScan} />}</aside>
       {agentOpen && <AgentDialog onClose={() => setAgentOpen(false)} />}
     </div>
   );

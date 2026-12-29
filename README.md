@@ -86,6 +86,10 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, rechnet nachgemessene Lasermaße ein und gibt eine Datei `*.raumscan.json` aus. **Scan importieren** in der Raumliste legt daraus den Raum mit Türen und Fenstern an, Agenten nutzen dafür `import_scan`.
 
+Steht der Raum schon im Projekt, wähle ihn aus und klicke auf **Durch Scan ersetzen**. Der Scan dreht sich selbst passend, die Vorschau zeigt den bisherigen Umriss gestrichelt und alle Maße im Vergleich. Liegt er falsch herum, hilft **Um 90° drehen**. Wände zu Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Oberflächen, Möbel, Markierungen und Türen der Nachbarräume bleiben erhalten, ebenso Öffnungen, die der Scan nicht erkannt hat. **Rückgängig** nimmt alles in einem Schritt zurück. Agenten nutzen `replace_with_scan`.
+
+Die Dicke einer Zwischenwand misst der Scan nicht, sie bleibt wie im Projekt.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.

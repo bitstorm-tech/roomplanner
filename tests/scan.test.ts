@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import example from './beispiel.raumscan.json';
-import { emptyProject } from '../shared/model.ts';
+import { emptyProject, type Vec2 } from '../shared/model.ts';
 import { CommandError, execute } from '../shared/commands.ts';
 import { wallFrame } from '../shared/geometry.ts';
 
@@ -33,5 +33,87 @@ describe('Raumscan', () => {
     expect(code({ ...example, walls: example.walls.slice(1) })).toBe('invalid_scan');
     expect(code({ ...example, openings: [{ ...example.openings[0], wall: 99 }] })).toBe('invalid_scan');
     expect(code({ ...example, version: 2 })).toBe('invalid_arguments');
+  });
+});
+
+describe('Raum durch Scan ersetzen', () => {
+  // Zimmer mit ausgespartem Bad in der Ecke. Die Badtür gehört dem Zimmer.
+  const home = () => execute(emptyProject('t', 'Test'), [
+    { command: 'create_room', args: { name: 'Zimmer', id: 'z', points: [[0, 0], [0, 1.4], [1.7, 1.4], [1.7, 3.1], [5.8, 3.1], [5.8, 0]], height: 2.4 } },
+    { command: 'create_room', args: { name: 'Bad', id: 'b', points: [[0, 1.52], [0, 3.1], [1.55, 3.1], [1.55, 1.52]], height: 2.4 } },
+    { command: 'add_opening', args: { type: 'door', wall: 'z.w2', id: 'bad', offset: 0.4, width: 0.75 } },
+    { command: 'add_opening', args: { type: 'door', wall: 'z.w6', id: 'eingang', offset: 0.6, width: 0.95, color: '#224466' } },
+    { command: 'add_opening', args: { type: 'window', wall: 'z.w4', id: 'fenster', offset: 1.5, width: 1.2 } },
+    { command: 'add_opening', args: { type: 'window', wall: 'z.w6', id: 'oberlicht', offset: 4, width: 1, height: 0.3, sill: 1.9 } },
+    { command: 'update_wall', args: { wall: 'z.w4', finish: { material: 'paint', color: '#c08040' } } },
+    { command: 'add_marker', args: { wall: 'z.w5', offset: 1, note: 'Regal' } },
+  ]).project;
+
+  /** Aufmaß als Datei der App: um quarter Vierteldrehungen und angle Grad gedreht, die Zählung beginnt bei Ecke start. */
+  const scanOf = (points: Vec2[], openings: object[], { angle = 0, start = 0, height = 2.43 } = {}) => {
+    const n = points.length, r = (angle * Math.PI) / 180;
+    const corners = points.map((_, i) => points[(i + start) % n]).map(([x, y]) => [x * Math.cos(r) - y * Math.sin(r) + 3, x * Math.sin(r) + y * Math.cos(r) - 7]);
+    return { format: 'raumplaner-scan', version: 1, name: 'Scan', height, corners, walls: corners.map(() => ({ scanned: 2, measured: 2.01 })), openings: openings.map((o: any) => ({ ...o, wall: ((o.wall - 1 - start + n) % n) + 1 })) };
+  };
+  const real: Vec2[] = [[0, 0], [0, 1.45], [1.72, 1.45], [1.72, 3.12], [5.91, 3.12], [5.91, 0]];
+  const seen = [
+    { type: 'passage', wall: 2, offset: 0.43, width: 0.74, height: 2, sill: 0 },
+    { type: 'window', wall: 4, offset: 1.55, width: 1.25, height: 1.3, sill: 0.92 },
+    { type: 'door', wall: 6, offset: 0.66, width: 0.96, height: 2.02, sill: 0 },
+  ];
+  const replace = (scan: object, args = {}, room = 'z') => execute(home(), [{ command: 'replace_with_scan', args: { room, scan, ...args } }]);
+
+  it('findet die Lage unabhängig von Drehung und Zählung der Wände', () => {
+    for (const angle of [0, 90, 180, 270, 37]) for (const start of [0, 2, 5]) {
+      const room = replace(scanOf(real, seen, { angle, start })).project.rooms[0];
+      expect(room.walls.map((w) => w.id)).toEqual(['z.w1', 'z.w2', 'z.w3', 'z.w4', 'z.w5', 'z.w6']);
+      [1.45, 1.72, 1.67, 4.19, 3.12, 5.91].forEach((l, i) => expect(wallFrame(room, i).length).toBeCloseTo(l, 3));
+      // Die Wände zum Bad bleiben liegen, der Rest wächst nach außen.
+      expect(room.points[2][0]).toBeCloseTo(1.7, 3);
+      expect(room.points[2][1]).toBeCloseTo(1.4, 3);
+      expect(room.points[0]).toEqual([expect.closeTo(-0.02, 3), expect.closeTo(-0.05, 3)]);
+    }
+  });
+
+  it('behält IDs, Oberflächen, Markierungen und Aussehen, übernimmt die Maße', () => {
+    const { project: p, notes } = replace(scanOf(real, seen)), room = p.rooms[0], of = (id: string) => room.openings.find((o) => o.id === `z.${id}`)!;
+    expect(room.name).toBe('Zimmer');
+    expect(room.height).toBe(2.43);
+    expect(room.walls[3].finish?.color).toBe('#c08040');
+    expect(room.markers[0].position[0]).toBeCloseTo(5.89, 3);
+    expect(of('eingang')).toMatchObject({ width: 0.96, height: 2.02, color: '#224466' });
+    expect(of('fenster')).toMatchObject({ width: 1.25, sill: 0.92 });
+    expect(p.rooms[1]).toEqual(home().rooms[1]);
+    expect(notes.join('\n')).not.toContain('ist neu');
+  });
+
+  it('baut die Tür des Nachbarraums nicht doppelt ein und lässt Unerkanntes stehen', () => {
+    const room = replace(scanOf(real, seen)).project.rooms[0];
+    expect(room.openings.map((o) => o.id).sort()).toEqual(['z.bad', 'z.eingang', 'z.fenster', 'z.oberlicht']);
+    const bath = replace(scanOf([[0, 0], [0, 1.6], [1.5, 1.6], [1.5, 0]], [{ type: 'door', wall: 4, offset: 0.4, width: 0.75, height: 2, sill: 0 }], { angle: 90 }), {}, 'b');
+    expect(bath.project.rooms[1].openings).toEqual([]);
+    expect(bath.notes.join()).toContain('"z.bad" gehört zum Nachbarraum');
+    // Rechte und untere Wand grenzen ans Zimmer.
+    expect(bath.project.rooms[1].points).toEqual([[0.05, 1.52], [0.05, 3.12], [1.55, 3.12], [1.55, 1.52]]);
+  });
+
+  it('lässt auf Wunsch vorhandene Türen und Fenster, wie sie sind', () => {
+    const room = replace(scanOf(real, seen), { openings: 'keep' }).project.rooms[0], before = home().rooms[0];
+    for (const o of before.openings) expect(room.openings.find((x) => x.id === o.id)).toMatchObject({ width: o.width, height: o.height, sill: o.sill });
+  });
+
+  it('nimmt neue Wandstücke und Öffnungen auf', () => {
+    const niche: Vec2[] = [[0, 0], [0, 1.4], [1.7, 1.4], [1.7, 3.1], [3, 3.1], [3, 2.8], [3.5, 2.8], [3.5, 3.1], [5.8, 3.1], [5.8, 0]];
+    const { project: p, notes } = replace(scanOf(niche, [{ type: 'window', wall: 9, offset: 1, width: 0.8, height: 1, sill: 1 }], { angle: 180 })), room = p.rooms[0];
+    expect(new Set(room.walls.map((w) => w.id)).size).toBe(10);
+    expect(room.walls[0].id).toBe('z.w1');
+    expect(notes.join('\n')).toContain('ist neu');
+  });
+
+  it('dreht mit turn weiter und meldet unpassende Räume', () => {
+    const box: Vec2[] = [[0, 0], [0, 1.58], [1.55, 1.58], [1.55, 0]], a = replace(scanOf(box, []), {}, 'b').project.rooms[1], b = replace(scanOf(box, []), { turn: 1 }, 'b').project.rooms[1];
+    expect(wallFrame(a, 0).length).toBeCloseTo(1.58, 3);
+    expect(wallFrame(b, 0).length).toBeCloseTo(1.55, 3);
+    expect(() => replace(scanOf([[0, 0], [0, 9], [9, 9], [9, 0]], []), {}, 'b')).toThrow();
   });
 });

@@ -133,6 +133,7 @@ textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-
 .p-open { cursor: ew-resize; } .p-open path { fill: none; stroke: var(--ink); } .p-open .body { fill: #fff; stroke: none; } .p-open.on path { stroke: var(--accent); } .p-open.on .body { fill: var(--accent-soft); }
 .p-item { cursor: move; } .p-item path { fill: #efe9dd; stroke: #6b5f4b; } .p-item:hover path { fill: #e7dfce; } .p-item.on path { fill: var(--accent-soft); stroke: var(--accent); } .plan .p-item text { fill: #574c39; }
 .plan .hit { fill: transparent !important; stroke: transparent !important; }
+.p-ghost { fill: none; stroke: var(--mark); pointer-events: none; } .p-ghost.bad { stroke: var(--danger); }
 .plan text { text-anchor: middle; dominant-baseline: middle; pointer-events: none; fill: var(--soft); }
 .p-mark { cursor: move; } .p-mark circle { fill: var(--mark); stroke: #fff; } .p-mark.on circle { stroke: var(--accent); }
 .plan .p-mark text { text-anchor: start; fill: var(--mark); stroke: #fff; paint-order: stroke; stroke-linejoin: round; } .plan .p-mark .number { text-anchor: middle; font-weight: 600; fill: #fff; stroke: none; }
@@ -160,3 +161,8 @@ dialog .small { color: var(--soft); font-size: 12px; margin: 14px 0 0; }
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55vh auto auto; height: auto; min-height: 100%; }
   main { order: -1; } aside { overflow: visible; border: 0 !important; }
 }
+.changes { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.changes th { text-align: left; font-weight: 400; } .changes thead th { color: var(--soft); font-size: 12px; } .changes i { font-style: normal; color: var(--soft); }
+.changes :is(td, thead th + th) { text-align: right; } .changes :is(th, td) { padding: 3px 0; }
+section > .scan-error { color: var(--danger); }
+.scan-actions { position: sticky; bottom: -16px; margin-bottom: -16px; padding: 12px 16px; background: var(--field); border-top: 1px solid var(--line); justify-content: flex-end; }

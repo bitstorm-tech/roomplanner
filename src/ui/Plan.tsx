@@ -30,8 +30,8 @@ function dropFurniture(project: Project, id: string, delta: Vec2, grid: number):
   return { command: 'update_furniture', args: hit ? { furniture: id, wall: hit.wall, offset: hit.offset } : { furniture: id, at: c.map((v) => Math.round(snap(v, grid) * 1e4) / 1e4) } };
 }
 
-/** Bearbeitbarer Grundriss: Wände, Öffnungen, Möbel und Markierungen lassen sich ziehen. Mit marking setzt der nächste Klick eine Markierung. */
-export function Plan({ project, selection, marking, onMark, onSelect, onCommand }: { project: Project; selection: Selection; marking: boolean; onMark: (spot: MarkerSpot | null) => void; onSelect: (s: Selection) => void; onCommand: (c: CommandCall) => Promise<unknown> }) {
+/** Bearbeitbarer Grundriss: Wände, Öffnungen, Möbel und Markierungen lassen sich ziehen. Mit marking setzt der nächste Klick eine Markierung. ghost zeigt einen Umriss zum Vergleich, der Grundriss lässt sich dann nur ansehen. */
+export function Plan({ project, selection, marking, ghost, onMark, onSelect, onCommand }: { project: Project; selection: Selection; marking: boolean; ghost?: { points: Vec2[]; bad: boolean }; onMark: (spot: MarkerSpot | null) => void; onSelect: (s: Selection) => void; onCommand: (c: CommandCall) => Promise<unknown> }) {
   const svg = useRef<SVGSVGElement>(null), [size, setSize] = useState({ w: 800, h: 600 }), [view, setView] = useState<View | null>(null), drag = useRef<Drag | null>(null), [preview, setPreview] = useState<Project | null>(null);
   const shown = preview ?? project, g = useMemo(() => planGeometry(shown), [shown]);
 
@@ -63,7 +63,13 @@ export function Plan({ project, selection, marking, onMark, onSelect, onCommand 
     return () => el.removeEventListener('wheel', wheel);
   }, [v]);
 
-  const begin = (e: React.PointerEvent, d: Drag, s: Selection) => { e.stopPropagation(); svg.current!.setPointerCapture(e.pointerId); drag.current = d; onSelect(s); };
+  const begin = (e: React.PointerEvent, d: Drag, s: Selection) => {
+    // Beim Vergleichen verschiebt jeder Zug nur den Ausschnitt.
+    if (ghost) return;
+    e.stopPropagation(); svg.current!.setPointerCapture(e.pointerId);
+    drag.current = d;
+    onSelect(s);
+  };
   const move = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
@@ -137,6 +143,7 @@ export function Plan({ project, selection, marking, onMark, onSelect, onCommand 
           </g>
         );
       })}
+      {ghost && <path d={path(ghost.points)} className={ghost.bad ? 'p-ghost bad' : 'p-ghost'} strokeWidth={px * 2} strokeDasharray={`${px * 7} ${px * 5}`} />}
     </svg>
   );
 }

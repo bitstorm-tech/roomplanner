@@ -4,8 +4,9 @@ import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } fr
 import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
+import { fitScan, matchOpenings, placeHoles, placeOpenings, type Scan } from './scan.ts';
 import {
-  add, bounds, ceilingHeightAt, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
+  add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
 
 export class CommandError extends Error {
@@ -64,6 +65,28 @@ const openingShared = {
   color: color.optional().describe('Farbe des Türblatts.'),
   frameColor: color.optional().describe('Farbe von Zarge, Fensterrahmen oder Glasbausteinfugen.'),
 };
+
+/** Datei der iPhone-App "Raumscan". */
+const scanFile = z.strictObject({
+  format: z.literal('raumplaner-scan'),
+  version: z.literal(1),
+  name: z.string().min(1).max(80).describe('Anzeigename des Raums.'),
+  height: meters(1, 20, 'Lichte Raumhöhe.'),
+  corners: z.array(vec2).min(3).max(100).describe('Innenecken im Uhrzeigersinn. Wand 1 verläuft von der ersten zur zweiten Ecke.'),
+  walls: z.array(z.strictObject({ scanned: z.number().positive(), measured: z.number().positive().optional() })).describe('Je Wand die Länge aus dem Scan und, falls nachgemessen, die mit dem Laser.'),
+  openings: z
+    .array(
+      z.strictObject({
+        type: z.enum(['door', 'window', 'passage']),
+        wall: z.int().min(1).describe('Nummer der Wand, gezählt ab 1.'),
+        offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen.'),
+        width: meters(0.2, 20, 'Breite.'),
+        height: meters(0.2, 10, 'Höhe.'),
+        sill: meters(0, 8, 'Unterkante über dem Boden.'),
+      }),
+    )
+    .max(100),
+});
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
 const markerRef = z.string().describe('ID der Markierung, z. B. "wohnzimmer.marker1".');
@@ -307,6 +330,28 @@ export interface Command<S extends z.ZodType = z.ZodType> {
   run: (ctx: Ctx, args: any) => void;
 }
 
+/** Führt einen anderen Befehl als Teil des laufenden aus. */
+function step(ctx: Ctx, name: string, args: object) {
+  const c = COMMAND_BY_NAME.get(name)!;
+  c.run(ctx, parseArgs(c.input, args, name));
+}
+
+/** Prüft, was das Schema nicht ausdrücken kann. */
+function checkScan(s: Scan) {
+  const n = s.corners.length, again = 'Datei in der iPhone-App neu teilen.';
+  if (s.walls.length !== n || s.openings.some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände und Öffnungen widersprechen sich.', again);
+  if (signedArea(s.corners) > 0) throw new CommandError('invalid_scan', 'Die Ecken der Scan-Datei laufen gegen den Uhrzeigersinn.', again);
+  if (normalize(s.corners).length !== n) throw new CommandError('invalid_scan', 'In der Scan-Datei liegen zwei Ecken aufeinander.', 'Raum in der iPhone-App prüfen oder neu scannen.');
+}
+
+function scanNotes(s: Scan, walls: string[]): string[] {
+  const open = walls.filter((_, i) => s.walls[i].measured === undefined), off = Math.max(0, ...s.walls.map((w) => (w.measured === undefined ? 0 : Math.abs(w.measured - w.scanned))));
+  return [
+    ...(open.length ? [`Nicht mit dem Laser nachgemessen: ${open.join(', ')}. Ihre Länge folgt aus dem Scan und den übrigen Maßen.`] : []),
+    ...(open.length < walls.length ? [`Größte Abweichung des Scans vom Laser: ${round(off * 100, 1)} cm.`] : []),
+  ];
+}
+
 const define = <S extends z.ZodType>(c: { name: string; title: string; description: string; input: S; run: (ctx: Ctx, args: z.infer<S>) => void }): Command => c as unknown as Command;
 
 const shiftVertex = (room: Room, i: number, d: Vec2) => {
@@ -436,40 +481,97 @@ export const COMMANDS: Command[] = [
     title: 'Raumscan übernehmen',
     description:
       'Legt einen Raum mit Türen, Fenstern und Durchgängen aus einer Datei der iPhone-App "Raumscan" (*.raumscan.json) an. Den Inhalt der Datei unverändert als Argumente übergeben. Der Raum steht danach rechts neben den vorhandenen; mit update_room (moveTo, rotate) an seinen Platz schieben. notes nennt, welche Wände nur gescannt und nicht mit dem Laser nachgemessen sind.',
+    input: scanFile,
+    run(ctx, a) {
+      checkScan(a);
+      const at = ctx.project.rooms.length ? [round(bounds(ctx.project.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
+      step(ctx, 'create_room', { name: a.name, points: a.corners, height: a.height, at });
+      const room = ctx.project.rooms.at(-1)!;
+      for (const { wall, ...o } of a.openings) step(ctx, 'add_opening', { ...o, wall: room.walls[wall - 1].id });
+      ctx.notes.push(...scanNotes(a, room.walls.map((w) => w.id)));
+    },
+  }),
+
+  define({
+    name: 'replace_with_scan',
+    title: 'Raum durch Scan ersetzen',
+    description:
+      'Übernimmt Form, Höhe, Türen und Fenster eines vorhandenen Raums aus einer Datei der iPhone-App "Raumscan". Der Scan wird selbst gedreht und eingepasst: Gemeinsame Wände mit Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Name, IDs, Oberflächen, Möbel und Markierungen bleiben erhalten. ' +
+      'Türen eines Nachbarraums werden nicht doppelt eingebaut; Öffnungen, die der Scan nicht erkannt hat, bleiben stehen. Danach mit get_floorplan prüfen, ob die Lage stimmt, sonst undo und mit turn wiederholen.',
     input: z.strictObject({
-      format: z.literal('raumplaner-scan'),
-      version: z.literal(1),
-      name: z.string().min(1).max(80).describe('Anzeigename des Raums.'),
-      height: meters(1, 20, 'Lichte Raumhöhe.'),
-      corners: z.array(vec2).min(3).max(100).describe('Innenecken im Uhrzeigersinn. Wand 1 verläuft von der ersten zur zweiten Ecke.'),
-      walls: z.array(z.strictObject({ scanned: z.number().positive(), measured: z.number().positive().optional() })).describe('Je Wand die Länge aus dem Scan und, falls nachgemessen, die mit dem Laser.'),
-      openings: z
-        .array(
-          z.strictObject({
-            type: z.enum(['door', 'window', 'passage']),
-            wall: z.int().min(1).describe('Nummer der Wand, gezählt ab 1.'),
-            offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen.'),
-            width: meters(0.2, 20, 'Breite.'),
-            height: meters(0.2, 10, 'Höhe.'),
-            sill: meters(0, 8, 'Unterkante über dem Boden.'),
-          }),
-        )
-        .max(100),
+      room: roomRef,
+      scan: scanFile.describe('Unveränderter Inhalt der Datei *.raumscan.json.'),
+      turn: z.int().min(0).max(3).default(0).describe('Zusätzliche Vierteldrehungen gegen den Uhrzeigersinn, falls die gefundene Lage falsch ist.'),
+      openings: z.enum(['scan', 'keep']).default('scan').describe('Maße und Lage schon vorhandener Türen und Fenster: scan = aus dem Scan, keep = wie im Projekt.'),
     }),
     run(ctx, a) {
-      const n = a.corners.length;
-      if (a.walls.length !== n || a.openings.some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände und Öffnungen widersprechen sich.', 'Datei in der iPhone-App neu teilen.');
-      if (signedArea(a.corners) > 0) throw new CommandError('invalid_scan', 'Die Ecken der Scan-Datei laufen gegen den Uhrzeigersinn.', 'Datei in der iPhone-App neu teilen.');
-      const step = (name: string, args: object) => { const c = COMMAND_BY_NAME.get(name)!; c.run(ctx, parseArgs(c.input, args, name)); };
-      const at = ctx.project.rooms.length ? [round(bounds(ctx.project.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
-      step('create_room', { name: a.name, points: a.corners, height: a.height, at });
-      const room = ctx.project.rooms.at(-1)!;
-      if (room.points.length !== n) throw new CommandError('invalid_scan', 'In der Scan-Datei liegen zwei Ecken aufeinander.', 'Raum in der iPhone-App prüfen oder neu scannen.');
-      for (const { wall, ...o } of a.openings) step('add_opening', { ...o, wall: room.walls[wall - 1].id });
-      const open = a.walls.flatMap((w, i) => (w.measured === undefined ? [room.walls[i].id] : []));
-      if (open.length) ctx.notes.push(`Nicht mit dem Laser nachgemessen: ${open.join(', ')}. Ihre Länge folgt aus dem Scan und den übrigen Maßen.`);
-      const off = Math.max(0, ...a.walls.map((w) => (w.measured === undefined ? 0 : Math.abs(w.measured - w.scanned))));
-      if (open.length < n) ctx.notes.push(`Größte Abweichung des Scans vom Laser: ${round(off * 100, 1)} cm.`);
+      const room = getRoom(ctx.project, a.room), { scan } = a;
+      checkScan(scan);
+      const fit = fitScan(ctx.project, room, scan, a.turn), old = room.walls.map((wall, i) => ({ wall, frame: wallFrame(room, i), shared: neighborsOf(ctx.project, room, i) }));
+      const holes = placeHoles(ctx.project, room), fresh = placeOpenings(scan, fit.points), found = matchOpenings(fresh, holes);
+      if (!fit.from.some((j) => j !== null)) throw new CommandError('scan_mismatch', `Der Scan passt in dieser Lage nicht zu "${room.id}".`, 'Eine andere Drehung (turn) versuchen oder den Scan mit import_scan als eigenen Raum anlegen.');
+
+      const walls: Wall[] = [];
+      for (const [i, j] of fit.from.entries()) {
+        if (j !== null) { walls.push(old[j].wall); continue; }
+        // Neue Wandstücke übernehmen Dicke und Oberfläche der nächstgelegenen alten Wand.
+        const mid = mul(add(fit.points[i], fit.points[(i + 1) % fit.points.length]), 0.5);
+        const near = old.reduce((b, w) => (distanceToSegment(mid, w.frame.start, w.frame.end) < distanceToSegment(mid, b.frame.start, b.frame.end) ? w : b)).wall;
+        walls.push({ ...structuredClone(near), id: nextId({ ...room, walls: [...room.walls, ...walls] }, 'w') });
+      }
+      const openings = room.openings;
+      keepContents(room, () => { Object.assign(room, { points: fit.points, walls, openings: [], height: scan.height }); });
+      const slopes = room.slopes.filter((s) => walls.some((w) => w.id === s.wall));
+      if (slopes.length < room.slopes.length) ctx.notes.push('Eine Dachschräge entfällt, weil es ihre Wand im Scan nicht gibt.');
+      room.slopes = slopes;
+      fit.from.forEach((j, i) => {
+        if (j === null || !old[j].shared.length) return;
+        const f = wallFrame(room, i), moved = Math.abs(dot(sub(mul(add(f.start, f.end), 0.5), old[j].frame.start), old[j].frame.inward));
+        if (moved > 0.005) ctx.notes.push(`Die gemeinsame Wand mit "${old[j].shared[0].room.id}" wird ${round(moved * 100, 1)} cm dicker oder dünner.`);
+      });
+
+      /** Setzt eine Öffnung an ihre Stelle. false, wenn dort kein Platz ist. */
+      const put = (o: Opening, index: number, center: Vec2) => {
+        const f = wallFrame(room, index), size = { wall: walls[index].id, height: o.sill + o.height > room.height ? Math.floor((room.height - o.sill) * 1e4) / 1e4 : o.height };
+        if (o.width > f.length + 0.001 || size.height < 0.2) return false;
+        const width = Math.min(o.width, f.length), offset = Math.max(0, Math.min(f.length - width, round(dot(sub(center, f.start), f.dir) - width / 2, 4)));
+        const next: Opening = { ...o, ...size, width, offset };
+        if (room.openings.some((x) => x.wall === next.wall && x.offset < next.offset + width - EPS && next.offset < x.offset + x.width - EPS && x.sill < next.sill + next.height - EPS && next.sill < x.sill + x.height - EPS)) return false;
+        room.openings.push(next);
+        return true;
+      };
+      const own = (h: { hole: { opening: Opening; own: boolean } }) => openings.find((o) => h.hole.own && o.id === h.hole.opening.id);
+      const added: typeof fresh = [];
+      for (const s of fresh) {
+        const h = found.get(s), o = h && own(h), { wall: _wall, type: _type, ...size } = s.opening;
+        if (!h) added.push(s);
+        else if (!o) ctx.notes.push(`"${h.hole.opening.id}" gehört zum Nachbarraum "${h.hole.room.id}" und bleibt dort unverändert.`);
+        else {
+          const done = (a.openings === 'keep' && put(o, s.index, h.center)) || put({ ...o, ...size }, s.index, s.center);
+          if (!done) ctx.notes.push(`"${o.id}" entfällt: An der gescannten Stelle ist kein Platz.`);
+        }
+      }
+      const matched = new Set(found.values());
+      for (const h of holes) {
+        const o = own(h);
+        if (!o || matched.has(h)) continue;
+        const index = fit.from.indexOf(h.index);
+        ctx.notes.push(index >= 0 && put(o, index, h.center) ? `"${o.id}" hat der Scan nicht erkannt. Die Öffnung bleibt wie bisher.` : `"${o.id}" entfällt: Der Scan zeigt die Öffnung nicht, und an ihrer Stelle ist kein Platz mehr.`);
+      }
+      for (const s of added) {
+        const { wall: _wall, offset: _offset, ...size } = s.opening, before = room.openings.length;
+        // Über add_opening, damit neue Öffnungen dieselben Vorgaben bekommen wie sonst auch.
+        const L = wallFrame(room, s.index).length, width = Math.min(size.width, L);
+        step(ctx, 'add_opening', { ...size, width, offset: Math.max(0, Math.min(s.opening.offset, L - width)), wall: walls[s.index].id });
+        ctx.notes.push(`"${room.openings[before].id}" ist neu.`);
+      }
+
+      // Die Zählung beginnt weiter bei der bisherigen ersten Wand.
+      const first = Math.max(0, walls.findIndex((w) => w.id === old[0].wall.id));
+      room.points = [...room.points.slice(first), ...room.points.slice(0, first)];
+      room.walls = [...walls.slice(first), ...walls.slice(0, first)];
+      ctx.notes.push(...scanNotes(scan, walls.map((w) => w.id)));
+      ctx.changed.add(room.id);
     },
   }),
 

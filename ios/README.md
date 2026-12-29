@@ -22,7 +22,7 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 2. Die blaue Wand mit dem Laser nachmessen und den Wert eintragen, **Weiter** springt zur nächsten. Grüne Wände sind auf 1 cm bestimmt, orange noch nicht. In einem rechteckigen Raum reichen zwei Wände.
 3. Zur Kontrolle die gestrichelte Diagonale messen. Sie zeigt, ob die Ecken wirklich rechtwinklig sind.
 4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
-5. **Teilen → An den Raumplaner**, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken.
+5. **Teilen → An den Raumplaner**, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
 
 Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogene Wände werden gerade.
 
@@ -32,7 +32,7 @@ Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogen
 
 - `ScannedPlan` verbindet die einzelnen Wände aus RoomPlan zu einem Umriss und ordnet ihm die Öffnungen zu.
 - `AdjustedPlan` gleicht Scan und Laser nach der Methode der kleinsten Quadrate aus. Lasermaße zählen mit ±2 mm, der Scan mit einigen Zentimetern. Rechte Winkel gelten als exakt, solange die Lasermaße dazu passen. Aus derselben Rechnung stammt die Unsicherheit jeder Wand. Die angenommene Genauigkeit des Scans ist geschätzt und steht in `Sigma`.
-- `ScanFile` ist das Dateiformat für den Befehl `import_scan`.
+- `ScanFile` ist das Dateiformat für die Befehle `import_scan` und `replace_with_scan`.
 
 ```bash
 swift test --package-path ios/Kern

@@ -50,7 +50,7 @@ function AddFurniture({ room, wall, marker, catalog, run, onSelect }: { room: Ro
   );
 }
 
-export function Inspector({ project, catalog, selection, run, onSelect }: { project: Project; catalog: CatalogItem[]; selection: Selection; run: Run; onSelect: (s: Selection) => void }) {
+export function Inspector({ project, catalog, selection, run, onSelect, onScan }: { project: Project; catalog: CatalogItem[]; selection: Selection; run: Run; onSelect: (s: Selection) => void; onScan: (room: string) => void }) {
   if (selection.marker) {
     let found: ReturnType<typeof getMarker> | null = null;
     try { found = getMarker(project, selection.marker); } catch { /* inzwischen erledigt */ }
@@ -72,7 +72,7 @@ export function Inspector({ project, catalog, selection, run, onSelect }: { proj
     if (found) return <WallPanel key={found.wall.id} project={project} catalog={catalog} {...found} run={run} onSelect={onSelect} />;
   }
   const room = project.rooms.find((r) => r.id === selection.room);
-  if (room) return <RoomPanel key={room.id} room={room} catalog={catalog} run={run} onSelect={onSelect} />;
+  if (room) return <RoomPanel key={room.id} room={room} catalog={catalog} run={run} onSelect={onSelect} onScan={onScan} />;
   return <NewRoom project={project} run={run} onSelect={onSelect} />;
 }
 
@@ -93,7 +93,7 @@ function NewRoom({ project, run, onSelect, wall }: { project: Project; run: Run;
   );
 }
 
-function RoomPanel({ room, catalog, run, onSelect }: { room: Room; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void }) {
+function RoomPanel({ room, catalog, run, onSelect, onScan }: { room: Room; catalog: CatalogItem[]; run: Run; onSelect: (s: Selection) => void; onScan: (room: string) => void }) {
   const set = (args: object) => run('update_room', { room: room.id, ...args });
   return (
     <>
@@ -102,6 +102,7 @@ function RoomPanel({ room, catalog, run, onSelect }: { room: Room; catalog: Cata
         <Text label="Name" value={room.name} onCommit={(name) => set({ name })} />
         <Num label="Raumhöhe" value={room.height} min={1} max={20} onCommit={(height) => set({ height })} />
         <Select label="Sockelleiste" value={room.skirting ? 'on' : 'off'} options={[['on', 'mit'], ['off', 'ohne']]} onChange={(v) => set({ skirting: v === 'on' ? { height: 0.06, color: '#f3f2ee' } : null })} />
+        <button title="Übernimmt Form und Maße aus einer Datei der iPhone-App Raumscan" onClick={() => onScan(room.id)}>Durch Scan ersetzen</button>
       </Section>
       <AddFurniture room={room} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Boden"><FinishFields kind="floor" value={room.floor} onChange={(floor) => set({ floor })} /></Section>
