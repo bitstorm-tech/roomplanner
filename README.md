@@ -26,7 +26,7 @@ Danach <http://localhost:4400> öffnen. Geänderter Code wird im laufenden Betri
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
 | `PORT` | `4400` | Port des Servers |
-| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON) und importierter GLB-Modelle (`assets`), Gelöschtes liegt darin unter `geloescht` |
+| `DATA_DIR` | `data` | Ordner der gespeicherten Projekte (JSON) und importierter GLB-Modelle (`assets`) und Fotos aus Raumscans (`fotos`), Gelöschtes liegt darin unter `geloescht` |
 | `BLENDER_PATH` | automatisch gesucht | Pfad zu Blender, den Agenten für weiche und frei geformte Möbel genannt bekommen |
 
 Der Server nimmt nur Verbindungen vom eigenen Rechner an.
@@ -84,9 +84,16 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 ## Räume mit dem iPhone scannen
 
-Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, rechnet nachgemessene Lasermaße ein und gibt eine Datei `*.raumscan.json` aus. **Scan importieren** in der Raumliste legt daraus den Raum mit Türen und Fenstern an, Agenten nutzen dafür `import_scan`.
+Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, macht dabei Fotos der Oberflächen, rechnet nachgemessene Lasermaße ein und gibt alles in einer Datei `*.raumscan` aus. Ältere Dateien `*.raumscan.json` funktionieren weiterhin.
+
+- **Neues Projekt aus Scan …** im Projektmenü legt ein Projekt mit dem gescannten Raum an.
+- **Scan importieren** in der Raumliste ergänzt den Raum mit Türen und Fenstern im geöffneten Projekt.
+
+Agenten lesen die Datei mit `read_scan` und geben das Ergebnis an `create_project` oder `import_scan`.
 
 Steht der Raum schon im Projekt, wähle ihn aus und klicke auf **Durch Scan ersetzen**. Der Scan dreht sich selbst passend, die Vorschau zeigt den bisherigen Umriss gestrichelt und alle Maße im Vergleich. Liegt er falsch herum, hilft **Um 90° drehen**. Wände zu Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Oberflächen, Möbel, Markierungen und Türen der Nachbarräume bleiben erhalten, ebenso Öffnungen, die der Scan nicht erkannt hat. **Rückgängig** nimmt alles in einem Schritt zurück. Agenten nutzen `replace_with_scan`.
+
+Materialien und Farben erkennt der Import nicht, ein neuer Raum steht zunächst neutral da. Die Fotos erscheinen in der Seitenleiste bei Boden, Decke, Wand, Tür oder Fenster und helfen beim Auswählen, Agenten sehen sie mit `get_photo` an. Sie liegen nur auf diesem Rechner unter `data/fotos/` und bleiben dort auch, wenn ein Raum oder Projekt gelöscht wird.
 
 Halbhohe Vorsprünge wie eine Vorwand mit Spülkasten findet die App in der Punktwolke des LiDAR. Im Raumplaner stehen sie als Möbel **Vorwand** mit einstellbarer Breite, Tiefe, Höhe und Farbe. Wird derselbe Raum später noch einmal ersetzt, bekommt die vorhandene Vorwand die neuen Maße.
 

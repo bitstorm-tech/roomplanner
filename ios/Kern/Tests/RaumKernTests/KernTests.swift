@@ -144,6 +144,6 @@ final class KernTests: XCTestCase {
     }
 
     func testFileNameIsSafe() throws {
-        XCTAssertEqual(ScanFile(try ScanRecord(name: "Bad/WC", raw: .example)).fileName, "Bad-WC.raumscan.json")
+        XCTAssertEqual(ScanFile(try ScanRecord(name: "Bad/WC", raw: .example)).fileName, "Bad-WC")
     }
 }

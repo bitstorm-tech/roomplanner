@@ -12,6 +12,8 @@ struct ScanRecord: Codable, Equatable, Identifiable {
     var projections: [Projection]?
     /// Wände aus der Punktwolke, nil, solange noch nicht gerechnet wurde oder es keine Punktwolke gibt.
     var survey: Survey?
+    /// Fotos der Oberflächen. nil bei Räumen aus Versionen der App ohne Fotos.
+    var photos: [ScanPhoto]?
 
     init(name: String, raw: RawScan) throws {
         self.name = name
@@ -67,9 +69,45 @@ struct ScanFile: Codable, Equatable {
         }
     }
 
-    /// Dateiname ohne Zeichen, die Dateisysteme nicht mögen.
+    /// Name ohne Zeichen, die Dateisysteme nicht mögen, und ohne Endung.
     var fileName: String {
-        name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|")).joined(separator: "-") + ".raumscan.json"
+        name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|")).joined(separator: "-") 
+    }
+}
+
+/// Datei für den Raumplaner: ein ZIP mit scan.json, fotos.json und den Bildern im Ordner fotos.
+struct ScanPackage {
+    static let fileExtension = "raumscan"
+
+    private struct Photos: Codable { var photos: [Photo] }
+    private struct Photo: Codable {
+        var file: String
+        var surfaces: [PhotoSurface]
+        /// Koordinaten wie die Ecken in scan.json, z ab dem Boden.
+        var camera: PhotoCamera?
+    }
+
+    /// image liefert die JPEG-Datei zu einem Foto.
+    static func data(_ record: ScanRecord, image: (ScanPhoto) throws -> Data) throws -> Data {
+        var zip = ZipFile(), list: [Photo] = []
+        zip.add("scan.json", try ScanFile(record).data)
+        let move = PlanMove(try record.raw.corners, onto: record.adjusted.corners), floor = try record.raw.floor
+        for (i, photo) in (record.photos ?? []).enumerated() {
+            let file = String(format: "%03d.jpg", i + 1)
+            zip.add("fotos/\(file)", try image(photo))
+            list.append(Photo(file: file, surfaces: photo.surfaces, camera: photo.camera.map { move.apply($0, floor: floor).rounded }))
+        }
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        zip.add("fotos.json", try e.encode(Photos(photos: list)))
+        return zip.data
+    }
+}
+
+private extension PhotoCamera {
+    var rounded: PhotoCamera {
+        func round<V: SIMD>(_ v: V, _ k: Double) -> V where V.Scalar == Double { (v * k).rounded(.toNearestOrAwayFromZero) / k }
+        return PhotoCamera(position: round(position, 1e4), right: round(right, 1e5), down: round(down, 1e5), focal: round(focal, 10), center: round(center, 10), size: size)
     }
 }
 

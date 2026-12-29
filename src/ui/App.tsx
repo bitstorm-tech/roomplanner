@@ -3,7 +3,7 @@ import { resolveView, type CameraPose } from '../../shared/camera.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { signedArea, sunPosition } from '../../shared/geometry.ts';
 import { markerNumber, type MarkerSpot } from '../../shared/markers.ts';
-import { ApiError, call, connect, type CatalogItem, type Snapshot } from '../api.ts';
+import { ApiError, call, connect, readScan, type CatalogItem, type Snapshot } from '../api.ts';
 import { Engine, type RenderStatus } from '../render/engine.ts';
 import { Dimensions } from './Dimensions.tsx';
 import { EyeHeight } from './EyeHeight.tsx';
@@ -12,17 +12,20 @@ import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
 import { PROJECTION } from '../../shared/furniture.ts';
+import type { Scan } from '../../shared/scan.ts';
 import { ProjectMenu } from './ProjectMenu.tsx';
 import { ScanPanel, scanCall, useScanPreview, type ScanDraft } from './ScanPanel.tsx';
 
 type Mode = 'plan' | 'model' | 'room';
+/** Wohin ein Scan soll: als weiterer Raum, als neues Projekt oder anstelle eines vorhandenen Raums. */
+type ScanTarget = 'room' | 'project' | { replace: string };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
 
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
   const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus'), [bare, setBare] = useState(false);
-  const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), scanRoom = useRef<string | null>(null), [draft, setDraft] = useState<ScanDraft | null>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
+  const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), scanTarget = useRef<ScanTarget>('room'), [draft, setDraft] = useState<ScanDraft | null>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
     try {
@@ -131,15 +134,23 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   }, [run, draft, selection, marking, canMark, canMeasure, toggleMeasuring, canBare, toggleBare]);
 
-  /** Datei der iPhone-App "Raumscan" wählen, für einen neuen Raum oder als Ersatz für einen vorhandenen. */
-  const chooseScan = (room: string | null) => { scanRoom.current = room; scanFile.current?.click(); };
+  /** Datei der iPhone-App "Raumscan" wählen. */
+  const chooseScan = (target: ScanTarget) => { scanTarget.current = target; scanFile.current?.click(); };
   const openScan = async (file: File) => {
-    const scan = await file.text().then(JSON.parse).catch(() => null), room = scanRoom.current;
-    if (scan?.format !== 'raumplaner-scan') return setError({ text: `„${file.name}“ ist kein Raumscan.`, hint: 'Gebraucht wird die Datei mit der Endung .raumscan.json aus der iPhone-App.' });
-    if (room && project) {
+    const target = scanTarget.current;
+    let scan: Scan;
+    try { scan = await readScan(file); } catch (e) { return setError({ text: `„${file.name}“: ${e instanceof Error ? e.message : String(e)}`, hint: e instanceof ApiError ? e.hint : undefined }); }
+    setError(null);
+    if (typeof target === 'object' && project) {
       setMarking(false);
       setMode('plan');
-      return setDraft({ project: project.id, room, scan, turn: 0, openings: 'scan' });
+      return setDraft({ project: project.id, room: target.replace, scan, turn: 0, openings: 'scan' });
+    }
+    if (target === 'project') {
+      // Der erste Raum gibt dem Projekt den Namen, umbenennen geht im Projektmenü.
+      const r = await run('create_project', { name: scan.name, scan });
+      if (r) { setDraft(null); setSelection({ room: r.changed[0] }); }
+      return;
     }
     const r = await run('import_scan', scan);
     if (!r) return;
@@ -179,7 +190,7 @@ export function App() {
   return (
     <div className="app">
       <aside className="left">
-        <div className="brand">{project ? <ProjectMenu id={project.id} name={project.name} run={run} /> : <b>Raumplaner</b>}<span className={online ? 'dot' : 'dot off'} title={online ? 'Verbunden' : 'Keine Verbindung zum Server'} /></div>
+        <div className="brand">{project ? <ProjectMenu id={project.id} name={project.name} run={run} onScan={() => chooseScan('project')} /> : <b>Raumplaner</b>}<span className={online ? 'dot' : 'dot off'} title={online ? 'Verbunden' : 'Keine Verbindung zum Server'} /></div>
         <nav aria-label="Räume">
           {project?.rooms.map((r) => (
             <div key={r.id} className={selection.room === r.id ? 'room on' : 'room'}>
@@ -188,8 +199,8 @@ export function App() {
             </div>
           ))}
           <button className="add" disabled={!!draft} onClick={() => setSelection({})}>Raum hinzufügen</button>
-          <button className="add" disabled={!project || !!draft} onClick={() => chooseScan(null)}>Scan importieren</button>
-          <input ref={scanFile} type="file" accept=".json,application/json" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void openScan(file); }} />
+          <button className="add" disabled={!project || !!draft} onClick={() => chooseScan('room')}>Scan importieren</button>
+          <input ref={scanFile} type="file" accept=".raumscan,.json,application/json" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void openScan(file); }} />
         </nav>
         {day && (
           <div className="light">
@@ -230,7 +241,7 @@ export function App() {
         {error && <div className="toast" role="alert"><p>{error.text}</p>{error.hint && <p className="hint">{error.hint}</p>}<button aria-label="Meldung schließen" onClick={() => setError(null)}>×</button></div>}
       </main>
 
-      <aside className="right">{fitting && preview && project ? <ScanPanel project={project} draft={fitting} preview={preview} onChange={setDraft} onApply={applyScan} onCancel={() => setDraft(null)} /> : project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} onScan={chooseScan} />}</aside>
+      <aside className="right">{fitting && preview && project ? <ScanPanel project={project} draft={fitting} preview={preview} onChange={setDraft} onApply={applyScan} onCancel={() => setDraft(null)} /> : project && <Inspector project={project} catalog={catalog} selection={selection} run={run} onSelect={setSelection} onScan={(replace) => chooseScan({ replace })} />}</aside>
       {agentOpen && <AgentDialog onClose={() => setAgentOpen(false)} />}
     </div>
   );

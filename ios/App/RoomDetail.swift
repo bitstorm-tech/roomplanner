@@ -16,6 +16,7 @@ struct RoomDetail: View {
     @State private var deletingCloud = false
     @State private var cloud: (url: URL, bytes: Int)?
     @State private var searching = false
+    @State private var gaps: [PhotoSurface]?
 
     var body: some View {
         let plan = record.adjusted, scanned = record.measured.corners.wallLengths, lengths = plan.corners.wallLengths
@@ -36,6 +37,12 @@ struct RoomDetail: View {
                     }
 
                     if searching { Section { ProgressView("Die Punktwolke wird ausgewertet").frame(maxWidth: .infinity) } }
+                    Section {
+                        NavigationLink { PhotosView(record: $record) } label: { LabeledContent("Fotos", value: "\(record.photos?.count ?? 0)") }
+                    } header: { Text("Oberflächen") } footer: {
+                        Text(photoStatus + "Die Fotos zeigen im Raumplaner, wie Boden, Wände, Türen und Fenster aussehen. Sie bleiben auf dem iPhone, bis du den Raum teilst.")
+                    }
+
                     Section {
                         ForEach(plan.corners.indices, id: \.self) { i in
                             MeasureRow(title: "Wand \(i + 1)", detail: detail(value: lengths[i], scan: scanned[i], uncertainty: plan.uncertainty[i]), value: $record.measurements.walls[i], focus: $focus, field: .wall(i))
@@ -104,6 +111,7 @@ struct RoomDetail: View {
         }
         .onAppear { cloud = store.cloud(of: record) }
         .task { await evaluateCloud() }
+        .task(id: record.photos) { gaps = await record.photoGaps() }
         .confirmationDialog("Punktwolke löschen?", isPresented: $deletingCloud, titleVisibility: .visible) {
             Button("Löschen", role: .destructive) { store.deleteCloud(of: record); cloud = store.cloud(of: record) }
         } message: { Text("Grundriss und Lasermaße bleiben erhalten.") }
@@ -147,6 +155,11 @@ struct RoomDetail: View {
         }
     }
 
+    private var photoStatus: String {
+        guard let gaps, record.photos?.isEmpty == false else { return "" }
+        return gaps.isEmpty ? "Alle Flächen sind zu sehen. " : "Zu wenig zu sehen: \(record.titles(of: gaps)). "
+    }
+
     private var focusedWall: Int? {
         switch focus {
         case let .wall(i): i
@@ -157,13 +170,15 @@ struct RoomDetail: View {
     }
 
     private var shareLink: some View {
-        let file = ScanFile(record)
-        return ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, content: .data((try? file.data) ?? Data())), preview: SharePreview(record.name))
+        // Mit Fotos sind es einige Megabyte, deshalb entsteht die Datei erst beim Teilen.
+        let record = record, store = store
+        let file = SharedFile(name: "\(ScanFile(record).fileName).\(ScanPackage.fileExtension)", content: .package { try ScanPackage.data(record) { try Data(contentsOf: store.file(of: $0, in: record)) } })
+        return ShareLink("An den Raumplaner", item: file, preview: SharePreview(record.name))
     }
 
     /// Was RoomPlan und LiDAR geliefert haben, vor der eigenen Rechnung. Der Raumplaner braucht es nicht.
     private var debugLink: some View {
-        let name = String(ScanFile(record).fileName.dropLast(".raumscan.json".count))
+        let name = ScanFile(record).fileName
         var files = [SharedFile(name: "\(name).rohdaten.json", content: .data((try? JSONEncoder().encode(record.raw)) ?? Data()))]
         if let cloud { files.append(SharedFile(name: "\(name).ply", content: .file(cloud.url))) }
         return ShareLink("Daten zur Fehlersuche teilen", items: files) { SharePreview($0.name) }
@@ -250,7 +265,7 @@ private struct MeasureRow: View {
 
 /// Datei, die beim Teilen ihren Namen behält.
 struct SharedFile: Transferable {
-    enum Content { case data(Data), file(URL) }
+    enum Content { case data(Data), file(URL), package(() throws -> Data) }
     let name: String, content: Content
 
     private static let folder = URL.temporaryDirectory.appending(path: "teilen")
@@ -268,6 +283,7 @@ struct SharedFile: Transferable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         switch content {
         case let .data(data): try data.write(to: url)
+        case let .package(build): try build().write(to: url)
         // Auf APFS belegt die Kopie keinen zusätzlichen Speicher.
         case let .file(source): try FileManager.default.copyItem(at: source, to: url)
         }

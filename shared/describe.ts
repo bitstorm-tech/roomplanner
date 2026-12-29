@@ -49,6 +49,7 @@ export function describeProject(p: Project) {
         openings: room.openings,
         furniture: room.furniture.map((f) => describeFurniture(room, f)),
         markers: room.markers.map((m) => describeMarker(room, m)),
+        ...(room.photos?.length ? { photos: room.photos.map(({ file, surfaces }) => ({ file, surfaces })) } : {}),
       };
     }),
   };

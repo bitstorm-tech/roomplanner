@@ -9,6 +9,7 @@ import { glassBlockGrid, interiorPoint, round, signedArea, wallFacing, wallFrame
 import type { ParamSpec, ParamValue } from '../../shared/models.ts';
 import type { CatalogItem } from '../api.ts';
 import { Check, Color, Note, Num, Section, Select, Text } from './fields.tsx';
+import { Photos, PhotoSection } from './Photos.tsx';
 import type { Selection } from './Plan.tsx';
 
 type Run = (tool: string, args: object) => Promise<any>;
@@ -105,9 +106,9 @@ function RoomPanel({ room, catalog, run, onSelect, onScan }: { room: Room; catal
         <button title="Übernimmt Form und Maße aus einer Datei der iPhone-App Raumscan" onClick={() => onScan(room.id)}>Durch Scan ersetzen</button>
       </Section>
       <AddFurniture room={room} catalog={catalog} run={run} onSelect={onSelect} />
-      <Section title="Boden"><FinishFields kind="floor" value={room.floor} onChange={(floor) => set({ floor })} /></Section>
+      <Section title="Boden"><Photos room={room} surface="floor" title="Boden" /><FinishFields kind="floor" value={room.floor} onChange={(floor) => set({ floor })} /></Section>
       <Section title="Wände"><FinishFields kind="wall" value={room.wallFinish} onChange={(wallFinish) => set({ wallFinish })} /></Section>
-      <Section title="Decke"><FinishFields kind="ceiling" value={room.ceiling} onChange={(ceiling) => set({ ceiling })} /></Section>
+      <Section title="Decke"><Photos room={room} surface="ceiling" title="Decke" /><FinishFields kind="ceiling" value={room.ceiling} onChange={(ceiling) => set({ ceiling })} /></Section>
       <Section title="Deckenlicht">
         <Select label="Zustand" value={room.lamp.on ? 'on' : 'off'} options={[['off', 'aus'], ['on', 'an']]} onChange={(v) => run('set_lamp', { room: room.id, on: v === 'on' })} />
         {room.lamp.on && <><Num label="Helligkeit" value={room.lamp.lumens} unit="lm" digits={0} step={100} min={50} max={20000} onCommit={(lumens) => run('set_lamp', { room: room.id, lumens })} /><Num label="Lichtfarbe" value={room.lamp.kelvin} unit="K" digits={0} step={100} min={1800} max={8000} onCommit={(kelvin) => run('set_lamp', { room: room.id, kelvin })} /></>}
@@ -127,6 +128,7 @@ function WallPanel({ project, catalog, room, wall, index, run, onSelect }: { pro
         <Num label="Innenlänge" value={round(f.length)} min={0.05} max={100} onCommit={(length) => set({ length })} />
         <Num label="Wanddicke" value={wall.thickness} digits={3} step={0.005} min={0.03} max={1} onCommit={(thickness) => set({ thickness })} />
       </Section>
+      <PhotoSection room={room} surface={wall.id} title={`${wallFacing(room, index, project.site.north)}wand`} />
       <Section title="Einbauen"><AddOpening wall={wall.id} run={run} onSelect={onSelect} /></Section>
       <AddFurniture room={room} wall={wall.id} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Oberfläche">
@@ -150,6 +152,7 @@ function OpeningPanel({ room, o, run, onSelect }: { room: Room; o: Opening; run:
   return (
     <>
       <header><h2>{TITLE[o.type]}</h2><p>{room.name} · <code>{o.id}</code></p></header>
+      <PhotoSection room={room} surface={o.id} title={TITLE[o.type]} />
       <Section title="Lage in der Wand">
         <Num label="Von links" value={o.offset} min={0} max={100} onCommit={(offset) => set({ offset })} />
         <Num label="Von rechts" value={round(L - o.offset - o.width)} min={0} max={100} onCommit={(offsetRight) => set({ offsetRight })} />

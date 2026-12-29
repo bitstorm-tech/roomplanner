@@ -35,7 +35,7 @@ struct RoomList: View {
                 }
             }
             .fullScreenCover(isPresented: $scanning) {
-                ScanScreen { scan in path = [try store.add(scan.raw, cloud: scan.cloud).id] }
+                ScanScreen { scan in path = [try store.add(scan.raw, cloud: scan.cloud, photos: scan.photos).id] }
             }
         }
         .alert("„\(deleting?.name ?? "")“ löschen?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, presenting: deleting) { record in
@@ -43,7 +43,7 @@ struct RoomList: View {
                 if store.delete(record) { path.removeAll { $0 == record.id } }
             }
             Button("Abbrechen", role: .cancel) {}
-        } message: { _ in Text("Scan, Lasermaße und eine vorhandene Punktwolke werden dauerhaft von diesem Gerät gelöscht.") }
+        } message: { _ in Text("Scan, Lasermaße, Fotos und eine vorhandene Punktwolke werden dauerhaft von diesem Gerät gelöscht.") }
         .alert("Fehler", isPresented: Binding { store.error != nil } set: { if !$0 { store.error = nil } }) {} message: { Text(store.error ?? "") }
     }
 

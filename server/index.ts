@@ -13,6 +13,7 @@ import { GUIDE } from '../shared/guide.ts';
 import { Assets } from './assets.ts';
 import { Clients } from './clients.ts';
 import { handleMcp, jsonSchema } from './mcp.ts';
+import { Photos, SCAN_LIMIT } from './photos.ts';
 import { Store } from './store.ts';
 import { createTools, updateModels } from './tools.ts';
 
@@ -31,11 +32,11 @@ const kept = ((globalThis as { raumplaner?: object }).raumplaner ??= {}) as { st
 const dataDir = process.env.DATA_DIR ?? path.join(root, 'data');
 const assets = new Assets(dataDir);
 await assets.init();
-const store = new Store(dataDir, kept.store, assets);
-if (!kept.store) await store.init();
+const photos = new Photos(dataDir), store = new Store(dataDir, kept.store, assets, photos);
+if (!kept.store) { await photos.init(); await store.init(); }
 else await store.refreshAssets();
 const clients = new Clients(url, kept.clients);
-const tools = createTools(store, clients, assets);
+const tools = createTools(store, clients, assets, photos);
 const snapshot = () => ({ project: store.project, history: store.history });
 store.onChange(() => clients.broadcast('project', snapshot()));
 assets.onChange = () => clients.broadcast('assets', {});
@@ -67,6 +68,15 @@ app.get('/api/assets/:id/:file', async (c) => {
   const version = /^(\d+)\.glb$/.exec(c.req.param('file'))?.[1], file = version ? assets.modelFile(c.req.param('id'), Number(version)) : null;
   if (!file) return c.json({ error: { code: 'asset_not_found', message: 'Dieses Modell gibt es nicht.' } }, 404);
   return c.body(new Uint8Array(await fs.readFile(file)), 200, { 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, max-age=31536000, immutable' });
+});
+// Datei der iPhone-App aus dem Browser. Die Antwort geht von dort an import_scan, replace_with_scan oder create_project.
+app.post('/api/scans', async (c) => {
+  if (Number(c.req.header('content-length') ?? 0) > SCAN_LIMIT) throw new CommandError('invalid_scan', 'Die Datei ist zu groß für einen Raumscan.');
+  return c.json({ scan: await photos.read(new Uint8Array(await c.req.arrayBuffer())) });
+});
+app.get('/api/photos/:file', async (c) => {
+  const size = Math.min(2048, Math.max(0, Math.round(Number(c.req.query('size') ?? 0)))) || undefined;
+  return c.body(new Uint8Array(await photos.image(c.req.param('file'), size)), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' });
 });
 app.get('/api/tools', (c) => c.json(tools.map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: jsonSchema(t) }))));
 app.get('/api/openapi.json', (c) =>
@@ -101,9 +111,9 @@ app.post('/api/tools/:name', async (c) => {
   } catch {
     throw new CommandError('invalid_json', 'Der Anfragetext ist kein gültiges JSON.');
   }
-  const { data, image } = await tool.run(parseArgs(tool.input, body, tool.name));
-  if (image && c.req.header('accept')?.includes('image/')) return c.body(new Uint8Array(image), 200, { 'Content-Type': 'image/png' });
-  return c.json(image ? { ...data, image: { mimeType: 'image/png', data: image.toString('base64') } } : data);
+  const { data, image, imageType = 'image/png' } = await tool.run(parseArgs(tool.input, body, tool.name));
+  if (image && c.req.header('accept')?.includes('image/')) return c.body(new Uint8Array(image), 200, { 'Content-Type': imageType });
+  return c.json(image ? { ...data, image: { mimeType: imageType, data: image.toString('base64') } } : data);
 });
 
 // ---------- Verbindung zu den Browserfenstern ----------

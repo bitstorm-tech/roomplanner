@@ -1,6 +1,7 @@
 import type { Project } from '../shared/model.ts';
 import type { AssetInfo } from '../shared/assets.ts';
 import type { CameraPose } from '../shared/camera.ts';
+import type { Scan } from '../shared/scan.ts';
 import type { Job } from './render/engine.ts';
 
 export interface Snapshot { project: Project; history: { canUndo: boolean; canRedo: boolean } }
@@ -13,12 +14,20 @@ export class ApiError extends Error {
   constructor(message: string, hint?: string) { super(message); this.hint = hint; }
 }
 
-/** Ruft dasselbe Werkzeug auf, das auch Agenten benutzen. */
-export async function call<T = any>(tool: string, args: object = {}): Promise<T> {
-  const r = await fetch(`/api/tools/${tool}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+async function answer<T>(r: Response): Promise<T> {
   const body = await r.json();
   if (!r.ok) throw new ApiError(body.error?.message ?? 'Unbekannter Fehler', body.error?.hint);
   return body;
+}
+
+/** Ruft dasselbe Werkzeug auf, das auch Agenten benutzen. */
+export async function call<T = any>(tool: string, args: object = {}): Promise<T> {
+  return answer(await fetch(`/api/tools/${tool}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) }));
+}
+
+/** Liest eine Datei der iPhone-App. Fotos daraus liegen danach auf dem Server. */
+export async function readScan(file: File): Promise<Scan> {
+  return (await answer<{ scan: Scan }>(await fetch('/api/scans', { method: 'POST', body: file }))).scan;
 }
 
 export interface Handlers {

@@ -28,11 +28,11 @@ export async function handleMcp(tools: Tool[], req: IncomingMessage, res: Server
     try {
       const tool = tools.find((t) => t.name === r.params.name);
       if (!tool) throw new CommandError('unknown_tool', `Werkzeug "${r.params.name}" gibt es nicht.`);
-      const { data, image } = await tool.run(parseArgs(tool.input, r.params.arguments, tool.name));
+      const { data, image, imageType = 'image/png' } = await tool.run(parseArgs(tool.input, r.params.arguments, tool.name));
       return {
         content: [
           { type: 'text' as const, text: typeof data.guide === 'string' ? data.guide : JSON.stringify(data) },
-          ...(image ? [{ type: 'image' as const, data: image.toString('base64'), mimeType: 'image/png' }] : []),
+          ...(image ? [{ type: 'image' as const, data: image.toString('base64'), mimeType: imageType }] : []),
         ],
       };
     } catch (e) {

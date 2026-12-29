@@ -167,7 +167,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Raumscan;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Raumscan erfasst mit Kamera und LiDAR die Wände, Türen und Fenster des Raums. Die Aufnahme bleibt auf dem Gerät.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Raumscan erfasst mit Kamera und LiDAR die Wände, Türen und Fenster des Raums und macht Fotos der Oberflächen. Alles bleibt auf dem Gerät, bis du es teilst.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -187,7 +187,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Raumscan;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Raumscan erfasst mit Kamera und LiDAR die Wände, Türen und Fenster des Raums. Die Aufnahme bleibt auf dem Gerät.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Raumscan erfasst mit Kamera und LiDAR die Wände, Türen und Fenster des Raums und macht Fotos der Oberflächen. Alles bleibt auf dem Gerät, bis du es teilst.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

@@ -1,6 +1,6 @@
 # Raumscan
 
-iPhone-App, die einen Raum mit dem LiDAR scannt, die Lasermaße dazunimmt und das Ergebnis als Datei an den Raumplaner gibt.
+iPhone-App, die einen Raum mit dem LiDAR scannt, Fotos der Oberflächen macht, die Lasermaße dazunimmt und alles in einer Datei an den Raumplaner gibt.
 
 Der Scan liefert die Form des Raums und die Lage von Türen und Fenstern. Er allein ist auf ein bis einige Zentimeter genau. Verlässliche Maße auf 1 cm kommen deshalb von einem Laser-Entfernungsmesser.
 
@@ -22,13 +22,21 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 2. Die blaue Wand mit dem Laser nachmessen und den Wert eintragen, **Weiter** springt zur nächsten. Grüne Wände sind auf 1 cm bestimmt, orange noch nicht. In einem rechteckigen Raum reichen zwei Wände.
 3. Zur Kontrolle die gestrichelte Diagonale messen. Sie zeigt, ob die Ecken wirklich rechtwinklig sind.
 4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
-5. Oben auf **Teilen** tippen, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
+5. Oben auf **Teilen** tippen, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken, für ein neues Projekt im Projektmenü auf **Neues Projekt aus Scan …**. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
 
 Eine schräge Decke meldet die App als Hinweis, im Raumplaner wird sie von Hand ergänzt. Gebogene Wände werden gerade.
 
 ### Raum löschen
 
-Im geöffneten Raum oben auf den Papierkorb tippen oder in der Raumliste nach links wischen und **Löschen** wählen. Erst nach Bestätigung mit **Raum löschen** entfernt die App den Scan samt Lasermaßen und Punktwolke vom Gerät. Bereits in den Raumplaner importierte Räume bleiben erhalten.
+Im geöffneten Raum oben auf den Papierkorb tippen oder in der Raumliste nach links wischen und **Löschen** wählen. Erst nach Bestätigung mit **Raum löschen** entfernt die App den Scan samt Lasermaßen, Fotos und Punktwolke vom Gerät. Bereits in den Raumplaner importierte Räume bleiben erhalten.
+
+### Fotos
+
+Beim Scannen macht die App von selbst Fotos und behält davon höchstens 24, die Boden, Decke, Wände, Türen und Fenster möglichst vollständig, scharf und gerade zeigen. Zu jedem speichert sie, wo die Kamera stand. Für gute Bilder Licht anmachen, das iPhone ruhig bewegen und auch Boden und Decke erfassen.
+
+Unter **Oberflächen → Fotos** stehen sie nach Flächen sortiert. Ist von einer Fläche zu wenig zu sehen, sagt die App das. Dort lassen sich Fotos löschen und weitere aufnehmen oder aus der Mediathek hinzufügen. Aufnahmeort und Uhrzeit entfernt die App aus solchen Bildern.
+
+Die Fotos bleiben auf dem iPhone, bis du den Raum teilst, und gehören zum iCloud-Backup des Geräts, falls es eingeschaltet ist.
 
 ### Punktwolke
 
@@ -41,7 +49,7 @@ Aus den Messpunkten bestimmt die App auch die Wände und die Raumhöhe neu, Room
 
 Beim Scannen speichert die App kurze Abschnitte von höchstens einigen Sekunden und schiebt sie danach so übereinander, dass gemeinsam gesehene Flächen aufeinanderliegen. Das hilft am meisten, wenn man Wände mehrmals und zum Schluss noch einmal den Anfang erfasst. Aufnahmen aus früheren Versionen der App lassen sich nicht mehr ausrichten, ihre Wände wertet die App trotzdem aus.
 
-Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**.
+Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**.
 
 **Daten zur Fehlersuche teilen** an derselben Stelle gibt zwei Dateien auf einmal aus: die Rohdaten von RoomPlan (`.rohdaten.json`) und die Punktwolke (`.ply`). Der Raumplaner braucht sie nicht. Die Punktwolke öffnen auch Blender, MeshLab und CloudCompare.
 
@@ -55,7 +63,8 @@ Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt
 - `SegmentedCloud` hält die Abschnitte des Scans getrennt. `Alignment` dreht und verschiebt sie so, dass Flächenstücke von 10 cm aufeinanderliegen, und hält dabei die Bahn der Kamera zusammen.
 - `Survey` legt durch die Messpunkte jeder Wand eine Gerade, bestimmt daraus Ecken und Raumhöhe und schätzt je Wand die Unsicherheit. Wo Punkte fehlen, gilt RoomPlan.
 - `Projection` sucht Vorsprünge: waagerechte Flächen, die an eine Wand anschließen und unter deren Vorderkante eine senkrechte Fläche steht. Der Scan verschiebt sich unterwegs um 1 bis 3 cm gegen sich selbst, deshalb zählt der Abstand zu Wand und Boden direkt daneben.
-- `ScanFile` ist das Dateiformat für die Befehle `import_scan` und `replace_with_scan`.
+- `PhotoPool` entscheidet während des Scans, welche Kamerabilder sich lohnen. `SurfaceGrid` prüft danach, welche Teile jeder Fläche ein Bild zeigt, wählt die besten aus und meldet Lücken.
+- `ScanFile` enthält die Maße für die Befehle `import_scan`, `replace_with_scan` und `create_project`. `ScanPackage` packt sie mit den Fotos (`fotos/`) und deren Kamerapositionen (`fotos.json`) in eine Datei `*.raumscan`, technisch ein ZIP.
 
 ```bash
 swift test --package-path ios/Kern
@@ -73,7 +82,7 @@ Ausrichtung und Unsicherheit sind an simulierten Räumen geprüft, in denen sich
 VERGLEICH=40 swift test --package-path ios/Kern -c release -Xswiftc -enable-testing --filter testManyRooms
 ```
 
-Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:
+Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. `tests/beispiel.raumscan` enthält denselben Raum mit zwei kleinen Testbildern. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:
 
 ```bash
 BEISPIEL_SCHREIBEN=1 swift test --package-path ios/Kern

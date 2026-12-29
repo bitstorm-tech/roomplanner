@@ -4,7 +4,7 @@ import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } fr
 import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
-import { fitScan, matchOpenings, placeHoles, placeOpenings, type Scan } from './scan.ts';
+import { fitScan, matchOpenings, moveCamera, PHOTO_FILE, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
 import {
   add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
 } from './geometry.ts';
@@ -66,7 +66,8 @@ const openingShared = {
   frameColor: color.optional().describe('Farbe von Zarge, Fensterrahmen oder Glasbausteinfugen.'),
 };
 
-/** Datei der iPhone-App "Raumscan". */
+const vec3 = z.tuple([z.number(), z.number(), z.number()]), pixels = z.tuple([z.number(), z.number()]);
+/** Inhalt einer Datei der iPhone-App "Raumscan", wie ihn read_scan liefert. */
 const scanFile = z.strictObject({
   format: z.literal('raumplaner-scan'),
   version: z.literal(1),
@@ -99,6 +100,17 @@ const scanFile = z.strictObject({
     .max(50)
     .optional()
     .describe('Vorsprünge, die nicht bis zur Decke reichen. Sie werden als Möbel "vorwand" aufgestellt.'),
+  photos: z
+    .array(
+      z.strictObject({
+        file: z.string().regex(PHOTO_FILE, 'Dateiname aus read_scan'),
+        surfaces: z.array(z.string().regex(/^(floor|ceiling|(wall|opening)[1-9]\d{0,2})$/)).min(1).max(300),
+        camera: z.strictObject({ position: vec3, right: vec3, down: vec3, focal: pixels, center: pixels, size: pixels }).optional(),
+      }),
+    )
+    .max(500)
+    .optional()
+    .describe('Fotos der Oberflächen mit Lage der Kamera. Unverändert aus read_scan übernehmen.'),
 });
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
@@ -353,6 +365,8 @@ function step(ctx: Ctx, name: string, args: object) {
 function checkScan(s: Scan) {
   const n = s.corners.length, again = 'Datei in der iPhone-App neu teilen.';
   if (s.walls.length !== n || [...s.openings, ...(s.projections ?? [])].some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände, Öffnungen und Vorsprünge widersprechen sich.', again);
+  const known = new Set(['floor', 'ceiling', ...s.corners.map((_, i) => `wall${i + 1}`), ...s.openings.map((_, i) => `opening${i + 1}`)]);
+  if (s.photos?.some((p) => p.surfaces.some((x) => !known.has(x)))) throw new CommandError('invalid_scan', 'Ein Foto zeigt eine Wand oder Öffnung, die es im Scan nicht gibt.', again);
   if (signedArea(s.corners) > 0) throw new CommandError('invalid_scan', 'Die Ecken der Scan-Datei laufen gegen den Uhrzeigersinn.', again);
   if (normalize(s.corners).length !== n) throw new CommandError('invalid_scan', 'In der Scan-Datei liegen zwei Ecken aufeinander.', 'Raum in der iPhone-App prüfen oder neu scannen.');
 }
@@ -373,6 +387,15 @@ function placeProjections(ctx: Ctx, room: Room, s: Scan, walls: string[]) {
       ctx.notes.push(`"${room.furniture.at(-1)!.id}" ist ein Vorsprung aus dem Scan.`);
     }
   }
+}
+
+/** Ordnet die Fotos den Flächen des Raums zu. walls, openings und points in der Reihenfolge des Scans. */
+function placePhotos(ctx: Ctx, room: Room, s: Scan, points: Vec2[], walls: string[], openings: (string | undefined)[]) {
+  if (!s.photos?.length) return;
+  const place = placeCamera(s.corners, points);
+  const name = (x: string) => (x.startsWith('wall') ? walls[Number(x.slice(4)) - 1] : x.startsWith('opening') ? openings[Number(x.slice(7)) - 1] : x);
+  room.photos = s.photos.map(({ file, surfaces, camera }) => ({ file, surfaces: surfaces.map(name).filter((x) => x !== undefined), ...(camera ? { camera: place(camera) } : {}) }));
+  ctx.notes.push(`${room.photos.length === 1 ? 'Ein Foto zeigt' : `${room.photos.length} Fotos zeigen`}, wie die Oberflächen aussehen.`);
 }
 
 function scanNotes(s: Scan, walls: string[]): string[] {
@@ -511,16 +534,17 @@ export const COMMANDS: Command[] = [
     name: 'import_scan',
     title: 'Raumscan übernehmen',
     description:
-      'Legt einen Raum mit Türen, Fenstern und Durchgängen aus einer Datei der iPhone-App "Raumscan" (*.raumscan.json) an. Den Inhalt der Datei unverändert als Argumente übergeben. Der Raum steht danach rechts neben den vorhandenen; mit update_room (moveTo, rotate) an seinen Platz schieben. notes nennt, welche Wände nur gescannt und nicht mit dem Laser nachgemessen sind.',
+      'Legt einen Raum mit Türen, Fenstern und Durchgängen aus einer Datei der iPhone-App "Raumscan" an. Argumente sind der unveränderte Inhalt aus read_scan. Der Raum steht danach rechts neben den vorhandenen; mit update_room (moveTo, rotate) an seinen Platz schieben. notes nennt, welche Wände nur gescannt und nicht mit dem Laser nachgemessen sind. Der Scan kennt keine Oberflächen: Boden, Wände, Decke, Türen und Fenster stehen danach neutral da. Wie sie wirklich aussehen, zeigen die Fotos (get_photo).',
     input: scanFile,
     run(ctx, a) {
       checkScan(a);
       const at = ctx.project.rooms.length ? [round(bounds(ctx.project.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
-      step(ctx, 'create_room', { name: a.name, points: a.corners, height: a.height, at });
+      // Heller Estrich statt der sonst üblichen Eiche, damit niemand das Vorgegebene für erkannt hält.
+      step(ctx, 'create_room', { name: a.name, points: a.corners, height: a.height, at, floor: { material: 'concrete' } });
       const room = ctx.project.rooms.at(-1)!;
-      for (const { wall, ...o } of a.openings) step(ctx, 'add_opening', { ...o, wall: room.walls[wall - 1].id });
-      const walls = room.walls.map((w) => w.id);
+      const walls = room.walls.map((w) => w.id), openings = a.openings.map(({ wall, ...o }) => { step(ctx, 'add_opening', { ...o, wall: walls[wall - 1] }); return room.openings.at(-1)!.id; });
       placeProjections(ctx, room, a, walls);
+      placePhotos(ctx, room, a, room.points, walls, openings);
       ctx.notes.push(...scanNotes(a, walls));
     },
   }),
@@ -529,11 +553,11 @@ export const COMMANDS: Command[] = [
     name: 'replace_with_scan',
     title: 'Raum durch Scan ersetzen',
     description:
-      'Übernimmt Form, Höhe, Türen und Fenster eines vorhandenen Raums aus einer Datei der iPhone-App "Raumscan". Der Scan wird selbst gedreht und eingepasst: Gemeinsame Wände mit Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Name, IDs, Oberflächen, Möbel und Markierungen bleiben erhalten. ' +
+      'Übernimmt Form, Höhe, Türen und Fenster eines vorhandenen Raums aus einer Datei der iPhone-App "Raumscan". Der Scan wird selbst gedreht und eingepasst: Gemeinsame Wände mit Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Name, IDs, Oberflächen, Möbel und Markierungen bleiben erhalten, Fotos eines früheren Scans ersetzt der neue durch seine. ' +
       'Halbhohe Vorsprünge stehen danach als Möbel "vorwand" an ihrer Wand. Türen eines Nachbarraums werden nicht doppelt eingebaut; Öffnungen, die der Scan nicht erkannt hat, bleiben stehen. Danach mit get_floorplan prüfen, ob die Lage stimmt, sonst undo und mit turn wiederholen.',
     input: z.strictObject({
       room: roomRef,
-      scan: scanFile.describe('Unveränderter Inhalt der Datei *.raumscan.json.'),
+      scan: scanFile.describe('Unveränderter Inhalt aus read_scan.'),
       turn: z.int().min(0).max(3).default(0).describe('Zusätzliche Vierteldrehungen gegen den Uhrzeigersinn, falls die gefundene Lage falsch ist.'),
       openings: z.enum(['scan', 'keep']).default('scan').describe('Maße und Lage schon vorhandener Türen und Fenster: scan = aus dem Scan, keep = wie im Projekt.'),
     }),
@@ -574,7 +598,7 @@ export const COMMANDS: Command[] = [
         return true;
       };
       const own = (h: { hole: { opening: Opening; own: boolean } }) => openings.find((o) => h.hole.own && o.id === h.hole.opening.id);
-      const added: typeof fresh = [];
+      const added: typeof fresh = [], ids = new Map(fresh.map((s) => [s, found.get(s)?.hole.opening.id]));
       for (const s of fresh) {
         const h = found.get(s), o = h && own(h), { wall: _wall, type: _type, ...size } = s.opening;
         if (!h) added.push(s);
@@ -596,6 +620,7 @@ export const COMMANDS: Command[] = [
         // Über add_opening, damit neue Öffnungen dieselben Vorgaben bekommen wie sonst auch.
         const L = wallFrame(room, s.index).length, width = Math.min(size.width, L);
         step(ctx, 'add_opening', { ...size, width, offset: Math.max(0, Math.min(s.opening.offset, L - width)), wall: walls[s.index].id });
+        ids.set(s, room.openings[before].id);
         ctx.notes.push(`"${room.openings[before].id}" ist neu.`);
       }
 
@@ -604,6 +629,7 @@ export const COMMANDS: Command[] = [
       room.points = [...room.points.slice(first), ...room.points.slice(0, first)];
       room.walls = [...walls.slice(first), ...walls.slice(0, first)];
       placeProjections(ctx, room, scan, walls.map((w) => w.id));
+      placePhotos(ctx, room, scan, fit.points, walls.map((w) => w.id), fresh.map((s) => ids.get(s)));
       ctx.notes.push(...scanNotes(scan, walls.map((w) => w.id)));
       ctx.changed.add(room.id);
     },
@@ -644,12 +670,14 @@ export const COMMANDS: Command[] = [
         room.points = room.points.map(spin);
         for (const f of room.furniture) { f.position = spin(f.position); f.rotation = turn(f.rotation + a.rotate); }
         for (const m of room.markers) m.position = spin(m.position);
+        for (const x of room.photos ?? []) if (x.camera) x.camera = moveCamera(x.camera, r, spin);
       }
       if (a.moveTo || a.moveBy) {
         const b = bounds(room.points), d = a.moveTo ? sub(a.moveTo, [b.minX, b.minY]) : a.moveBy!;
         const shift = (q: Vec2) => add(q, d).map((v) => round(v, 4)) as Vec2;
         room.points = room.points.map(shift);
         for (const x of [...room.furniture, ...room.markers]) x.position = shift(x.position);
+        for (const x of room.photos ?? []) if (x.camera) x.camera = moveCamera(x.camera, 0, shift);
       }
       ctx.changed.add(room.id);
     },

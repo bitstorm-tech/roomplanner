@@ -7,7 +7,7 @@ type Run = (tool: string, args?: object) => Promise<any>;
 const roomCount = (n: number) => (n === 1 ? '1 Raum' : `${n} Räume`);
 
 /** Projektname als Menü: wechseln, anlegen, umbenennen, duplizieren, löschen. */
-export function ProjectMenu({ id, name, run }: { id: string; name: string; run: Run }) {
+export function ProjectMenu({ id, name, run, onScan }: { id: string; name: string; run: Run; onScan: () => void }) {
   const [open, setOpen] = useState(false), [list, setList] = useState<Entry[]>([]), [ask, setAsk] = useState<Ask | null>(null);
   const box = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
 
@@ -56,6 +56,7 @@ export function ProjectMenu({ id, name, run }: { id: string; name: string; run: 
           </div>
           <hr />
           <button role="menuitem" onClick={() => { setOpen(false); setAsk('create'); }}>Neues Projekt …</button>
+          <button role="menuitem" title="Legt aus einer Datei der iPhone-App Raumscan ein Projekt mit diesem Raum an" onClick={() => { close(); onScan(); }}>Neues Projekt aus Scan …</button>
           <button role="menuitem" onClick={() => { setOpen(false); setAsk('rename'); }}>Umbenennen …</button>
           <button role="menuitem" onClick={() => act('duplicate_project', { id })}>Duplizieren</button>
           <button role="menuitem" className="remove" onClick={() => { setOpen(false); setAsk('delete'); }}>Löschen …</button>

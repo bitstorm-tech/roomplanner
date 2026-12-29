@@ -1,4 +1,4 @@
-import type { Opening, Project, Room, Vec2 } from './model.ts';
+import type { Opening, Photo, PhotoCamera, Project, Room, Vec2, Vec3 } from './model.ts';
 import { add, cross, distanceToSegment, dot, len, mul, neighborsOf, norm, round, sub, wallFrame, wallHoles, type WallHole } from './geometry.ts';
 
 /** Inhalt einer Datei der iPhone-App "Raumscan", siehe import_scan. */
@@ -11,7 +11,12 @@ export interface Scan {
   openings: (Pick<Opening, 'type' | 'offset' | 'width' | 'height' | 'sill'> & { wall: number })[];
   /** Vorsprünge, die nicht bis zur Decke reichen, z. B. eine Vorwand mit Spülkasten. */
   projections?: { wall: number; offset: number; width: number; depth: number; height: number }[];
+  /** surfaces nennt hier "wall1" oder "opening1", gezählt ab 1. */
+  photos?: Photo[];
 }
+
+/** Dateiname eines Fotos: Anfang der Prüfsumme seines Inhalts. */
+export const PHOTO_FILE = /^[0-9a-f]{24}\.jpg$/;
 
 export interface ScanFit {
   /** Ecken des Scans an ihrem Platz im Projekt, in der Reihenfolge der Datei. */
@@ -25,6 +30,21 @@ const edge = (p: Vec2[], i: number) => {
   return { a, b, dir, inward: [dir[1], -dir[0]] as Vec2, length: len(sub(b, a)), mid: mul(add(a, b), 0.5) };
 };
 const rotate = ([x, y]: Vec2, r: number): Vec2 => [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
+
+/** Dreht eine Kamera um angle (Bogenmaß) und setzt sie mit move an ihren neuen Platz im Grundriss. */
+export function moveCamera(c: PhotoCamera, angle: number, move: (p: Vec2) => Vec2): PhotoCamera {
+  const spin = ([x, y, z]: Vec3): Vec3 => { const [a, b] = rotate([x, y], angle); return [round(a, 5), round(b, 5), z]; }, [x, y] = move([c.position[0], c.position[1]]);
+  return { ...c, position: [round(x, 4), round(y, 4), c.position[2]], right: spin(c.right), down: spin(c.down) };
+}
+
+/** Legt Kameras aus der Scan-Datei in den Grundriss. points sind die Ecken des Scans an ihrem Platz, in gleicher Reihenfolge. */
+export function placeCamera(corners: Vec2[], points: Vec2[]): (c: PhotoCamera) => PhotoCamera {
+  const middle = (p: Vec2[]) => mul(p.reduce((s, q) => add(s, q), [0, 0] as Vec2), 1 / p.length), from = middle(corners), to = middle(points);
+  let s = 0, c = 0;
+  corners.forEach((p, i) => { const a = sub(p, from), b = sub(points[i], to); s += cross(a, b); c += dot(a, b); });
+  const angle = Math.atan2(s, c);
+  return (camera) => moveCamera(camera, angle, (p) => add(rotate(sub(p, from), angle), to));
+}
 
 /** Hauptrichtung der Wände, bis auf Vierteldrehungen. */
 function heading(p: Vec2[]): number {

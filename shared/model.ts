@@ -99,6 +99,28 @@ export interface Marker {
   height: number;
 }
 
+/** Lage und Optik der Kamera zu einem Foto, in Koordinaten des Grundrisses mit z über dem Boden. */
+export interface PhotoCamera {
+  position: Vec3;
+  /** Richtungen, in die das Bild nach rechts und nach unten läuft. Ihr Kreuzprodukt ist die Blickrichtung. */
+  right: Vec3;
+  down: Vec3;
+  /** Brennweite, Bildmitte und Größe in Bildpunkten. */
+  focal: Vec2;
+  center: Vec2;
+  size: Vec2;
+}
+
+/** Foto aus einem Raumscan. Es zeigt, wie die Oberflächen wirklich aussehen. */
+export interface Photo {
+  /** Name der Datei in data/fotos. */
+  file: string;
+  /** Was zu sehen ist: "floor", "ceiling", Wand-IDs und IDs von Öffnungen. */
+  surfaces: string[];
+  /** Fehlt bei Fotos, die nicht während des Scans entstanden sind. */
+  camera?: PhotoCamera;
+}
+
 export interface Room {
   id: string;
   name: string;
@@ -110,6 +132,8 @@ export interface Room {
   openings: Opening[];
   furniture: Furniture[];
   markers: Marker[];
+  /** Fehlt ohne Fotos. */
+  photos?: Photo[];
   floor: Finish;
   wallFinish: Finish;
   ceiling: Finish;

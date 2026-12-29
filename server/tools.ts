@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { COMMANDS, execute, type CommandCall } from '../shared/commands.ts';
+import { COMMANDS, CommandError, execute, type CommandCall } from '../shared/commands.ts';
 import { MATERIALS } from '../shared/materials.ts';
 import { describeProject, summarize } from '../shared/describe.ts';
 import { resolveView, type ViewSpec } from '../shared/camera.ts';
@@ -12,10 +12,13 @@ import type { AssetInfo } from '../shared/assets.ts';
 import { findBlender, type Assets } from './assets.ts';
 import type { Store } from './store.ts';
 import type { Clients } from './clients.ts';
+import { SCAN_LIMIT, type Photos } from './photos.ts';
 
 export interface ToolResult {
   data: Record<string, unknown>;
   image?: Buffer;
+  /** Art des Bilds, ohne Angabe PNG. */
+  imageType?: string;
 }
 export interface Tool {
   name: string;
@@ -53,7 +56,7 @@ export async function updateModels(assets: Assets, store: Store) {
 const source = (file: string) => fs.readFile(path.resolve(import.meta.dir, '../src', file), 'utf8');
 
 /** Alle Werkzeuge. REST, OpenAPI und MCP werden hieraus erzeugt. */
-export function createTools(store: Store, clients: Clients, assets: Assets): Tool[] {
+export function createTools(store: Store, clients: Clients, assets: Assets, photos: Photos): Tool[] {
   const after = (r: { changed: string[]; notes: string[]; warnings: string[] }): ToolResult => ({
     data: { ok: true, revision: store.project.revision, changed: r.changed, notes: r.notes, warnings: r.warnings, rooms: summarize(store.project) },
   });
@@ -141,6 +144,31 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
       destructive: true,
       run: async (a) => ({ data: { ok: true, movedTo: await assets.delete(a.asset, await store.all()) } }),
     },
+    {
+      name: 'read_scan',
+      title: 'Raumscan lesen',
+      description: 'Liest eine Datei der iPhone-App "Raumscan" (*.raumscan, auch ältere *.raumscan.json) von diesem Rechner. Das Ergebnis scan unverändert an import_scan, replace_with_scan oder create_project weitergeben. Die Fotos aus der Datei gehören danach zum Raum, get_photo zeigt sie.',
+      input: z.strictObject({ file: z.string().describe('Absoluter Pfad der Datei.') }),
+      readOnly: true,
+      run: async (a) => {
+        const size = path.isAbsolute(a.file) ? await fs.stat(a.file).then((s) => (s.isFile() ? s.size : null), () => null) : null;
+        if (size === null) throw new CommandError('file_not_found', `Die Datei "${a.file}" gibt es nicht.`, 'Absoluten Pfad angeben.');
+        if (size > SCAN_LIMIT) throw new CommandError('invalid_scan', 'Die Datei ist zu groß für einen Raumscan.');
+        return { data: { scan: await photos.read(await fs.readFile(a.file)) } };
+      },
+    },
+    {
+      name: 'get_photo',
+      title: 'Foto ansehen',
+      description: 'Zeigt ein Foto des echten Raums aus einem Raumscan. Welche es gibt und welche Flächen sie zeigen, steht in get_scene unter photos.',
+      input: z.strictObject({ file: z.string().describe('Dateiname aus get_scene.'), size: z.int().min(200).max(2048).default(1280).describe('Längste Seite in Bildpunkten.') }),
+      readOnly: true,
+      run: async (a) => ({
+        data: { rooms: store.project.rooms.flatMap((r) => (r.photos ?? []).filter((p) => p.file === a.file).map((p) => ({ room: r.id, surfaces: p.surfaces, ...(p.camera ? { camera: p.camera } : {}) }))) },
+        image: await photos.image(a.file, a.size),
+        imageType: 'image/jpeg',
+      }),
+    },
     ...COMMANDS.map((c): Tool => ({
       name: c.name,
       title: c.title,
@@ -208,7 +236,7 @@ export function createTools(store: Store, clients: Clients, assets: Assets): Too
       },
     },
     { name: 'list_projects', title: 'Projekte auflisten', description: 'Listet alle gespeicherten Projekte.', input: z.strictObject({}), readOnly: true, run: async () => ({ data: { open: store.project.id, projects: await store.list() } }) },
-    { name: 'create_project', title: 'Projekt anlegen', description: 'Legt ein leeres Projekt an und öffnet es. Das bisherige bleibt gespeichert.', input: z.strictObject({ name: z.string().min(1).max(80) }), readOnly: false, run: async (a) => { await store.create(a.name); return state(); } },
+    { name: 'create_project', title: 'Projekt anlegen', description: 'Legt ein Projekt an und öffnet es. Das bisherige bleibt gespeichert. Mit scan entsteht gleich der erste Raum aus einem Raumscan.', input: z.strictObject({ name: z.string().min(1).max(80), scan: z.record(z.string(), z.unknown()).optional().describe('Unveränderter Inhalt aus read_scan.') }), readOnly: false, run: async (a) => { const r = await store.create(a.name, a.scan); return r ? { data: { ...after(r).data, project: state().data.project } } : state(); } },
     { name: 'open_project', title: 'Projekt öffnen', description: 'Öffnet ein gespeichertes Projekt. Der Verlauf für undo beginnt danach neu.', input: z.strictObject({ id: z.string() }), readOnly: false, run: async (a) => { await store.open(a.id); return state(); } },
     {
       name: 'duplicate_project',

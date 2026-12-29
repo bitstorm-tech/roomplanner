@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Assets } from '../server/assets.ts';
 import { Clients } from '../server/clients.ts';
+import { Photos } from '../server/photos.ts';
 import { Store } from '../server/store.ts';
 import { createTools } from '../server/tools.ts';
 import { parseArgs } from '../shared/commands.ts';
@@ -71,7 +72,7 @@ beforeEach(async () => {
   await assets.init();
   store = new Store(path.join(dir, 'data'), undefined, assets);
   await store.init();
-  const tools = createTools(store, new Clients(''), assets);
+  const tools = createTools(store, new Clients(''), assets, new Photos(path.join(dir, 'data')));
   tool = async (name, args = {}) => { const t = tools.find((x) => x.name === name)!; return (await t.run(parseArgs(t.input, args, name))).data; };
   await tool('create_room', { name: 'A', id: 'a', size: { width: 4, depth: 3 } });
 });

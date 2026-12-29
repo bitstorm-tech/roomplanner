@@ -4,6 +4,7 @@ import type { AssetLookup } from '../shared/assets.ts';
 import { refreshFurniture } from '../shared/furniture.ts';
 import { emptyProject, upgradeProject, type Project } from '../shared/model.ts';
 import { CommandError, execute, type CommandCall, type ExecuteResult } from '../shared/commands.ts';
+import type { Photos } from './photos.ts';
 
 const HISTORY = 200;
 /** Unterordner für gelöschte Projekte und Merkdatei für das zuletzt geöffnete. */
@@ -22,11 +23,13 @@ export class Store {
   private state: State;
   private dir: string;
   readonly assets?: AssetLookup;
+  private photos?: Photos;
 
   /** previous: Vorgänger beim Austausch des Codes im laufenden Betrieb, dessen Stand weitergilt. */
-  constructor(dir: string, previous?: Store, assets?: AssetLookup) {
+  constructor(dir: string, previous?: Store, assets?: AssetLookup, photos?: Photos) {
     this.dir = dir;
     this.assets = assets;
+    this.photos = photos;
     if (previous) {
       const s = previous.state;
       Object.assign(s, { project: upgradeProject(s.project), undo: s.undo.map(upgradeProject), redo: s.redo.map(upgradeProject) });
@@ -64,6 +67,7 @@ export class Store {
     const file = this.file(p.id), body = JSON.stringify(p, null, 2);
     // Schreibvorgänge der Reihe nach, jeweils über eine Zwischendatei.
     this.state.writing = this.state.writing.catch(() => {}).then(async () => {
+      await this.photos?.keep(p);
       await fs.writeFile(`${file}.tmp`, body);
       await fs.rename(`${file}.tmp`, file);
     });
@@ -139,8 +143,11 @@ export class Store {
     return refreshFurniture(upgradeProject(JSON.parse(body)), this.assets);
   }
 
-  async create(name: string) {
-    await this.start(emptyProject(await this.freeId(name), name));
+  /** scan: Inhalt eines Raumscans für den ersten Raum. */
+  async create(name: string, scan?: object): Promise<ExecuteResult | null> {
+    const p = emptyProject(await this.freeId(name), name), r = scan ? execute(p, [{ command: 'import_scan', args: scan }], this.assets) : null;
+    await this.start(r?.project ?? p);
+    return r;
   }
 
   /** Kopiert ein Projekt und öffnet die Kopie. */
