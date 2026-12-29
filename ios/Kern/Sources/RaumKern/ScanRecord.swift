@@ -8,6 +8,8 @@ struct ScanRecord: Codable, Equatable, Identifiable {
     var raw: RawScan
     var plan: ScannedPlan
     var measurements = Measurements()
+    /// nil, solange noch nicht gesucht wurde.
+    var projections: [Projection]?
 
     init(name: String, raw: RawScan) throws {
         self.name = name
@@ -15,13 +17,21 @@ struct ScanRecord: Codable, Equatable, Identifiable {
         plan = try ScannedPlan(raw)
     }
 
+    /// Vorsprünge, die in den Raumplaner gehen, mit den Lasermaßen.
+    func chosenProjections(_ plan: AdjustedPlan) -> [(wall: Int, size: Projection.Size)] {
+        let lengths = plan.corners.wallLengths
+        return (projections ?? []).filter { !$0.ignored }.map { ($0.wall, $0.size(wallLength: lengths[$0.wall])) }
+    }
+
     var adjusted: AdjustedPlan { AdjustedPlan(plan, measurements) }
 }
 
-/// Dateiformat für den Befehl import_scan im Raumplaner.
+/// Dateiformat für die Befehle import_scan und replace_with_scan im Raumplaner.
 struct ScanFile: Codable, Equatable {
     struct Wall: Codable, Equatable { var scanned: Double; var measured: Double? }
     struct Opening: Codable, Equatable { var type: String; var wall: Int; var offset, width, height, sill: Double }
+
+    struct Projection: Codable, Equatable { var wall: Int; var offset, width, depth, height: Double }
 
     var format = "raumplaner-scan"
     var version = 1
@@ -30,6 +40,8 @@ struct ScanFile: Codable, Equatable {
     var corners: [[Double]]
     var walls: [Wall]
     var openings: [Opening]
+    /// Fehlt, wenn es keine gibt.
+    var projections: [Projection]?
 
     init(_ record: ScanRecord) {
         let plan = record.adjusted, scanned = record.plan.corners.wallLengths
@@ -39,6 +51,8 @@ struct ScanFile: Codable, Equatable {
         corners = plan.corners.map { [rounded($0.x), rounded($0.y)] }
         walls = scanned.indices.map { Wall(scanned: rounded(scanned[$0]), measured: record.measurements.walls[$0].map(rounded)) }
         openings = plan.openings.map { Opening(type: $0.kind.rawValue, wall: $0.wall + 1, offset: floored($0.offset), width: floored($0.width), height: floored($0.height), sill: floored($0.sill)) }
+        let boxes = record.chosenProjections(plan).map { Projection(wall: $0.wall + 1, offset: floored($0.size.offset), width: floored($0.size.width), depth: rounded($0.size.depth), height: rounded($0.size.height)) }
+        projections = boxes.isEmpty ? nil : boxes
     }
 
     var data: Data {

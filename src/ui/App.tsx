@@ -11,6 +11,7 @@ import { Inspector } from './Inspector.tsx';
 import { Markers } from './Markers.tsx';
 import { PhotoPanel } from './PhotoPanel.tsx';
 import { Plan, type Selection } from './Plan.tsx';
+import { PROJECTION } from '../../shared/furniture.ts';
 import { ProjectMenu } from './ProjectMenu.tsx';
 import { ScanPanel, scanCall, useScanPreview, type ScanDraft } from './ScanPanel.tsx';
 
@@ -94,7 +95,7 @@ export function App() {
   }, [measuring]);
   useEffect(() => { if (engine.current) engine.current.marking = marking; }, [marking]);
 
-  const canBare = !!project && !computing && !draft && (bare || project.rooms.some((r) => r.furniture.length > 0));
+  const canBare = !!project && !computing && !draft && (bare || project.rooms.some((r) => r.furniture.some((f) => f.asset !== PROJECTION)));
   const toggleBare = useCallback(() => {
     setBare((on) => !on);
     // Ein unsichtbares Möbel soll nicht ausgewählt bleiben, sonst träfe es die Entf-Taste.
@@ -103,9 +104,9 @@ export function App() {
   useEffect(() => { engine.current?.setBare(bare); }, [bare]);
   // Wer ein Möbel in der Liste wählt oder neu aufstellt, will es sehen.
   useEffect(() => { if (selection.furniture) setBare(false); }, [selection.furniture]);
-  const planned = useMemo(() => (project && bare ? { ...project, rooms: project.rooms.map((r) => ({ ...r, furniture: [] })) } : project), [project, bare]);
+  const planned = useMemo(() => (project && bare ? { ...project, rooms: project.rooms.map((r) => ({ ...r, furniture: r.furniture.filter((f) => f.asset === PROJECTION) })) } : project), [project, bare]);
 
-  const fitting = draft && draft.project === project?.id ? draft : null, preview = useScanPreview(project, fitting);
+  const fitting = draft && draft.project === project?.id ? draft : null, preview = useScanPreview(project, fitting, catalog);
   // Raum gelöscht oder anderes Projekt geöffnet: Der Vergleich hat kein Ziel mehr.
   useEffect(() => { if (draft && project && !preview) setDraft(null); }, [draft, project, preview]);
 

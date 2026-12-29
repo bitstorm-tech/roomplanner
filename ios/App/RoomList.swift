@@ -44,7 +44,7 @@ struct RoomList: View {
     }
 
     private func openExample() {
-        do { path = [try store.add(.example, cloud: CloudFile(data: PointCloud(wallsOf: .example).ply()), name: "Beispielraum").id] } catch { store.error = error.localizedDescription }
+        do { path = [try store.add(.example, cloud: CloudFile(data: PointCloud.example.ply()), name: "Beispielraum").id] } catch { store.error = error.localizedDescription }
     }
 }
 

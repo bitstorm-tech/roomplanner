@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import example from './beispiel.raumscan.json';
+import type { AssetLookup } from '../shared/assets.ts';
+import { wallBehind } from '../shared/furniture.ts';
 import { emptyProject, type Vec2 } from '../shared/model.ts';
+import { resolveParams } from '../shared/models.ts';
+import vorwand from '../src/models/vorwand.ts';
 import { CommandError, execute } from '../shared/commands.ts';
 import { wallFrame } from '../shared/geometry.ts';
 
@@ -115,5 +119,31 @@ describe('Raum durch Scan ersetzen', () => {
     expect(wallFrame(a, 0).length).toBeCloseTo(1.58, 3);
     expect(wallFrame(b, 0).length).toBeCloseTo(1.55, 3);
     expect(() => replace(scanOf([[0, 0], [0, 9], [9, 9], [9, 0]], []), {}, 'b')).toThrow();
+  });
+
+  // Vorwand mit Spülkasten in der oberen linken Ecke des Bads.
+  const assets: AssetLookup = {
+    choose: (asset, { params, previous }) => ({ asset, version: 'x', name: vorwand.name, size: vorwand.size(resolveParams(vorwand.params, { ...previous, ...(params as object) })), params: { ...previous, ...(params as object) } }),
+    current: () => null,
+  };
+  const box = (width: number, depth = 0.2) => ({ ...scanOf([[0, 0], [0, 1.58], [1.55, 1.58], [1.55, 0]], []), projections: [{ wall: 1, offset: 1.58 - width, width, depth, height: 1.2 }] });
+
+  it('stellt einen Vorsprung als Vorwand auf und verdoppelt ihn beim nächsten Scan nicht', () => {
+    const first = execute(home(), [{ command: 'replace_with_scan', args: { room: 'b', scan: box(0.7) } }], assets).project, f = first.rooms[1].furniture;
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ id: 'b.vorwand', size: [0.7, 0.2, 1.2], rotation: 90, elevation: 0 });
+    expect(wallBehind(first.rooms[1], f[0])).toEqual({ index: 0, offset: 0.88, distance: 0 });
+    const second = execute(first, [{ command: 'replace_with_scan', args: { room: 'b', scan: box(0.72, 0.21) } }], assets).project.rooms[1];
+    expect(second.furniture).toHaveLength(1);
+    expect(second.furniture[0].size).toEqual([0.72, 0.21, 1.2]);
+    expect(wallBehind(second, second.furniture[0])).toEqual({ index: 0, offset: 0.86, distance: 0 });
+  });
+
+  it('nimmt Vorsprünge auch beim Import mit und lehnt falsche Wandnummern ab', () => {
+    const p = execute(emptyProject('t', 'Test'), [{ command: 'import_scan', args: box(0.7) }], assets).project;
+    expect(p.rooms[0].furniture.map((f) => f.asset)).toEqual(['vorwand']);
+    const wrong = box(0.7);
+    wrong.projections[0].wall = 5;
+    expect(() => execute(emptyProject('t', 'Test'), [{ command: 'import_scan', args: wrong }], assets)).toThrow('widersprechen');
   });
 });

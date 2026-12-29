@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AssetLookup } from './assets.ts';
 import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } from './model.ts';
-import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
+import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
 import { fitScan, matchOpenings, placeHoles, placeOpenings, type Scan } from './scan.ts';
@@ -86,6 +86,19 @@ const scanFile = z.strictObject({
       }),
     )
     .max(100),
+  projections: z
+    .array(
+      z.strictObject({
+        wall: z.int().min(1).describe('Nummer der Wand, gezählt ab 1.'),
+        offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen.'),
+        width: meters(0.1, 10, 'Breite.'),
+        depth: meters(0.03, 1, 'Tiefe ab der Wand.'),
+        height: meters(0.1, 5, 'Höhe über dem Boden.'),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe('Vorsprünge, die nicht bis zur Decke reichen. Sie werden als Möbel "vorwand" aufgestellt.'),
 });
 
 const furnitureRef = z.string().describe('ID des aufgestellten Möbels, z. B. "schlafzimmer.schrank-eiche".');
@@ -339,9 +352,27 @@ function step(ctx: Ctx, name: string, args: object) {
 /** Prüft, was das Schema nicht ausdrücken kann. */
 function checkScan(s: Scan) {
   const n = s.corners.length, again = 'Datei in der iPhone-App neu teilen.';
-  if (s.walls.length !== n || s.openings.some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände und Öffnungen widersprechen sich.', again);
+  if (s.walls.length !== n || [...s.openings, ...(s.projections ?? [])].some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände, Öffnungen und Vorsprünge widersprechen sich.', again);
   if (signedArea(s.corners) > 0) throw new CommandError('invalid_scan', 'Die Ecken der Scan-Datei laufen gegen den Uhrzeigersinn.', again);
   if (normalize(s.corners).length !== n) throw new CommandError('invalid_scan', 'In der Scan-Datei liegen zwei Ecken aufeinander.', 'Raum in der iPhone-App prüfen oder neu scannen.');
+}
+
+/** Stellt die gescannten Vorsprünge auf. Eine Vorwand, die dort schon steht, bekommt die neuen Maße. */
+function placeProjections(ctx: Ctx, room: Room, s: Scan, walls: string[]) {
+  const before = room.furniture.filter((f) => f.asset === PROJECTION).map((f) => ({ f, at: wallBehind(room, f) }));
+  for (const { wall: number, offset, ...params } of s.projections ?? []) {
+    const wall = walls[number - 1], index = room.walls.findIndex((w) => w.id === wall), L = wallFrame(room, index).length, width = Math.min(params.width, L);
+    const place = { wall, offset: round(Math.max(0, Math.min(offset, L - width)), 4), distance: 0, params: { ...params, width } };
+    const known = before.findIndex(({ f, at }) => at?.index === index && at.offset < place.offset + width && place.offset < at.offset + f.size[0]);
+    if (known >= 0) {
+      const [{ f }] = before.splice(known, 1);
+      step(ctx, 'update_furniture', { furniture: f.id, ...place });
+      ctx.notes.push(`"${f.id}" hat jetzt die Maße aus dem Scan.`);
+    } else {
+      step(ctx, 'place_asset', { asset: PROJECTION, ...place });
+      ctx.notes.push(`"${room.furniture.at(-1)!.id}" ist ein Vorsprung aus dem Scan.`);
+    }
+  }
 }
 
 function scanNotes(s: Scan, walls: string[]): string[] {
@@ -488,7 +519,9 @@ export const COMMANDS: Command[] = [
       step(ctx, 'create_room', { name: a.name, points: a.corners, height: a.height, at });
       const room = ctx.project.rooms.at(-1)!;
       for (const { wall, ...o } of a.openings) step(ctx, 'add_opening', { ...o, wall: room.walls[wall - 1].id });
-      ctx.notes.push(...scanNotes(a, room.walls.map((w) => w.id)));
+      const walls = room.walls.map((w) => w.id);
+      placeProjections(ctx, room, a, walls);
+      ctx.notes.push(...scanNotes(a, walls));
     },
   }),
 
@@ -497,7 +530,7 @@ export const COMMANDS: Command[] = [
     title: 'Raum durch Scan ersetzen',
     description:
       'Übernimmt Form, Höhe, Türen und Fenster eines vorhandenen Raums aus einer Datei der iPhone-App "Raumscan". Der Scan wird selbst gedreht und eingepasst: Gemeinsame Wände mit Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Name, IDs, Oberflächen, Möbel und Markierungen bleiben erhalten. ' +
-      'Türen eines Nachbarraums werden nicht doppelt eingebaut; Öffnungen, die der Scan nicht erkannt hat, bleiben stehen. Danach mit get_floorplan prüfen, ob die Lage stimmt, sonst undo und mit turn wiederholen.',
+      'Halbhohe Vorsprünge stehen danach als Möbel "vorwand" an ihrer Wand. Türen eines Nachbarraums werden nicht doppelt eingebaut; Öffnungen, die der Scan nicht erkannt hat, bleiben stehen. Danach mit get_floorplan prüfen, ob die Lage stimmt, sonst undo und mit turn wiederholen.',
     input: z.strictObject({
       room: roomRef,
       scan: scanFile.describe('Unveränderter Inhalt der Datei *.raumscan.json.'),
@@ -570,6 +603,7 @@ export const COMMANDS: Command[] = [
       const first = Math.max(0, walls.findIndex((w) => w.id === old[0].wall.id));
       room.points = [...room.points.slice(first), ...room.points.slice(0, first)];
       room.walls = [...walls.slice(first), ...walls.slice(0, first)];
+      placeProjections(ctx, room, scan, walls.map((w) => w.id));
       ctx.notes.push(...scanNotes(scan, walls.map((w) => w.id)));
       ctx.changed.add(room.id);
     },

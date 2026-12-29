@@ -80,13 +80,15 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 ## Nackter Raum
 
-**Nackter Raum (N)** blendet alle Möbel aus und wieder ein, auch mit der Taste `N` beim Umsehen: in der 3D-Ansicht, im Grundriss und auf Fotos, samt ihrem Schatten. Gelöscht wird dabei nichts. Türen, Fenster, Deckenlampe und Markierungen bleiben sichtbar. Wer ein Möbel in der Liste wählt oder neu aufstellt, blendet alle wieder ein. Agenten rendern mit `render_view` und `furniture: false` ohne Möbel, unabhängig vom Schalter in der App.
+**Nackter Raum (N)** blendet alle Möbel aus und wieder ein, auch mit der Taste `N` beim Umsehen: in der 3D-Ansicht, im Grundriss und auf Fotos, samt ihrem Schatten. Gelöscht wird dabei nichts. Türen, Fenster, Vorwände, Deckenlampe und Markierungen bleiben sichtbar. Wer ein Möbel in der Liste wählt oder neu aufstellt, blendet alle wieder ein. Agenten rendern mit `render_view` und `furniture: false` ohne Möbel, unabhängig vom Schalter in der App.
 
 ## Räume mit dem iPhone scannen
 
 Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, rechnet nachgemessene Lasermaße ein und gibt eine Datei `*.raumscan.json` aus. **Scan importieren** in der Raumliste legt daraus den Raum mit Türen und Fenstern an, Agenten nutzen dafür `import_scan`.
 
 Steht der Raum schon im Projekt, wähle ihn aus und klicke auf **Durch Scan ersetzen**. Der Scan dreht sich selbst passend, die Vorschau zeigt den bisherigen Umriss gestrichelt und alle Maße im Vergleich. Liegt er falsch herum, hilft **Um 90° drehen**. Wände zu Nachbarräumen bleiben liegen, Abweichungen gehen zu den übrigen Seiten. Oberflächen, Möbel, Markierungen und Türen der Nachbarräume bleiben erhalten, ebenso Öffnungen, die der Scan nicht erkannt hat. **Rückgängig** nimmt alles in einem Schritt zurück. Agenten nutzen `replace_with_scan`.
+
+Halbhohe Vorsprünge wie eine Vorwand mit Spülkasten findet die App in der Punktwolke des LiDAR. Im Raumplaner stehen sie als Möbel **Vorwand** mit einstellbarer Breite, Tiefe, Höhe und Farbe. Wird derselbe Raum später noch einmal ersetzt, bekommt die vorhandene Vorwand die neuen Maße.
 
 Die Dicke einer Zwischenwand misst der Scan nicht, sie bleibt wie im Projekt.
 

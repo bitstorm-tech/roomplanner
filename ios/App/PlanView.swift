@@ -3,6 +3,7 @@ import SwiftUI
 /// Bemaßter Grundriss. Grün ist genau genug, Orange noch nachzumessen.
 struct PlanView: View {
     let plan: AdjustedPlan
+    var projections: [(wall: Int, size: Projection.Size)] = []
     /// Hervorgehobene Wand.
     var wall: Int?
     var diagonal: (from: Int, to: Int)?
@@ -15,6 +16,15 @@ struct PlanView: View {
             func line(_ a: Vec, _ b: Vec) -> Path { Path { $0.move(to: at(a)); $0.addLine(to: at(b)) } }
 
             g.fill(Path { $0.addLines(plan.corners.map(at)); $0.closeSubpath() }, with: .color(.secondary.opacity(0.08)))
+            for p in projections {
+                let a = plan.corners[p.wall], u = (plan.corners.at(p.wall + 1) - a).unit, inward = Vec(u.y, -u.x), s = p.size
+                let box = Path {
+                    $0.addLines([a + u * s.offset, a + u * (s.offset + s.width), a + u * (s.offset + s.width) + inward * s.depth, a + u * s.offset + inward * s.depth].map(at))
+                    $0.closeSubpath()
+                }
+                g.fill(box, with: .color(.secondary.opacity(0.25)))
+                g.stroke(box, with: .color(.secondary), lineWidth: 1.5)
+            }
             if let d = diagonal { g.stroke(line(plan.corners[d.from], plan.corners[d.to]), with: .color(.accentColor), style: .init(lineWidth: 1.5, dash: [6, 4])) }
 
             for i in plan.corners.indices {

@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
 import type { Project, Vec2 } from '../../shared/model.ts';
+import type { AssetLookup } from '../../shared/assets.ts';
 import { CommandError, execute, validate } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { signedArea, wallFacing, wallFrame } from '../../shared/geometry.ts';
 import { fitScan, type Scan } from '../../shared/scan.ts';
+import type { CatalogItem } from '../api.ts';
 import { Section, Select } from './fields.tsx';
 
 /** Ein Scan, der gerade auf einen Raum gelegt, aber noch nicht übernommen ist. */
@@ -11,13 +13,24 @@ export interface ScanDraft { project: string; room: string; scan: Scan; turn: nu
 
 export const scanCall = ({ room, scan, turn, openings }: ScanDraft) => ({ command: 'replace_with_scan', args: { room, scan, turn, openings } });
 
+/** Für den Grundriss genügen Name und Maße. Bei der Vorwand sind das ihre einstellbaren Werte. */
+const previewAssets = (catalog: CatalogItem[]): AssetLookup => ({
+  choose(id, { params }) {
+    const item = catalog.find((m) => m.id === id);
+    if (!item) throw new CommandError('asset_not_found', `Das Modell "${id}" fehlt im Katalog.`);
+    const of = (key: 'width' | 'depth' | 'height') => (typeof params?.[key] === 'number' ? params[key] : item.size[key]);
+    return { asset: id, version: item.version ?? '', name: item.name, size: [of('width'), of('depth'), of('height')] };
+  },
+  current: () => null,
+});
+
 /** Rechnet das Ergebnis im Browser vor, mit demselben Befehl wie danach auf dem Server. */
-export function useScanPreview(project: Project | undefined, draft: ScanDraft | null) {
+export function useScanPreview(project: Project | undefined, draft: ScanDraft | null, catalog: CatalogItem[]) {
   return useMemo(() => {
     const room = draft && project?.rooms.find((r) => r.id === draft.room);
     if (!project || !room) return null;
     try {
-      const r = execute(project, [scanCall(draft)]), known = new Set(validate(project));
+      const r = execute(project, [scanCall(draft)], previewAssets(catalog)), known = new Set(validate(project));
       return { project: r.project, notes: [...r.warnings.filter((w) => !known.has(w)), ...r.notes], error: '', ghost: { points: room.points, bad: false } };
     } catch (e) {
       if (!(e instanceof CommandError)) throw e;
@@ -26,7 +39,7 @@ export function useScanPreview(project: Project | undefined, draft: ScanDraft | 
       try { points = fitScan(project, room, draft.scan, draft.turn).points; } catch { /* unlesbare Datei, die Meldung genügt */ }
       return { project, notes: [], error: e.message, ghost: { points, bad: true } };
     }
-  }, [project, draft]);
+  }, [project, draft, catalog]);
 }
 
 export function ScanPanel({ project, draft, preview, onChange, onApply, onCancel }: { project: Project; draft: ScanDraft; preview: NonNullable<ReturnType<typeof useScanPreview>>; onChange: (d: ScanDraft) => void; onApply: () => void; onCancel: () => void }) {

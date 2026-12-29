@@ -29,7 +29,7 @@ Du modellierst reale Räume. Der Mensch sieht jede Änderung sofort in der geöf
 2. create_room. Bei einem Aufmaß vor Ort walls verwenden: Wand für Wand im Uhrzeigersinn, turn 90 für normale Ecken, -90 für vorspringende.
    Hat der Mensch den Raum mit der iPhone-App gescannt (*.raumscan.json), stattdessen import_scan mit dem Inhalt der Datei. Steht der Raum schon im Projekt, ersetzt ihn replace_with_scan an seinem Platz.
 3. Weitere Räume mit attachTo an eine vorhandene Wand setzen.
-4. add_opening für Türen, Fenster und Durchgänge, add_projection für Schächte, Pfeiler und Nischen, slopes für Dachschrägen.
+4. add_opening für Türen, Fenster und Durchgänge, add_projection für raumhohe Schächte, Pfeiler und Nischen, place_asset mit "vorwand" für halbhohe Vorsprünge (z. B. Spülkasten), slopes für Dachschrägen.
 5. Oberflächen mit update_room und update_wall setzen; Auswahl über list_materials.
 6. Möbel: list_assets, dann place_asset. ${ASSET_RULE}
 7. Markierungen: Der Mensch setzt in der App nummerierte Markierungen mit Notizen, wo etwas hinsoll. Ablauf siehe unten.

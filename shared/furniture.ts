@@ -9,6 +9,9 @@ const NEAR = 0.1;
 /** So viel dürfen sich Umrisse überdecken, ohne dass gewarnt wird. */
 const SLACK = 0.005;
 
+/** Katalog-ID für halbhohe Vorsprünge, siehe src/models/vorwand.ts. Sie gehören zum Raum und bleiben auch ohne Möbel stehen. */
+export const PROJECTION = 'vorwand';
+
 const rad = (deg: number) => (deg * Math.PI) / 180;
 export const turn = (deg: number) => round(((deg % 360) + 360) % 360, 2) % 360;
 

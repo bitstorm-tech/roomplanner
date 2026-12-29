@@ -31,11 +31,8 @@ enum ScanError: LocalizedError {
 
 extension ScannedPlan {
     init(_ scan: RawScan) throws {
-        let walls = scan.surfaces.filter { $0.kind == .wall && $0.width > 0.03 }
-        guard walls.count >= 3 else { throw ScanError.tooFewWalls }
+        let walls = try scan.walls, outline = try traceOutline(walls)
         var notes: [String] = []
-
-        let outline = try traceOutline(walls.map { ($0.center - $0.direction.unit * ($0.width / 2), $0.center + $0.direction.unit * ($0.width / 2)) })
         if outline.patched { notes.append("Der Umriss hatte Lücken und wurde geschlossen. Bitte mit dem Raum vergleichen.") }
         let ignored = walls.count - outline.used
         if ignored > 0 { notes.append(ignored == 1 ? "Eine Wand gehört nicht zum Umriss und fehlt im Grundriss." : "\(ignored) Wände gehören nicht zum Umriss und fehlen im Grundriss.") }
@@ -48,11 +45,9 @@ extension ScannedPlan {
         if heights.max()! - heights.min()! > 0.15 { notes.append("Die Wände sind verschieden hoch. Dachschrägen bitte im Raumplaner ergänzen.") }
 
         // Drehen, ausrichten und wie im Raumplaner mit der Ecke unten links beginnen.
-        let raw = outline.corners, straight = raw.aligned
-        let first = straight.indices.min { straight[$0].x + straight[$0].y < straight[$1].x + straight[$1].y - 1e-6 }!
-        corners = Array(straight[first...] + straight[..<first])
+        let rawCorners = outline.corners.fromLowerLeft, count = rawCorners.count
+        corners = outline.corners.aligned.rotated(to: outline.corners.lowerLeft)
         openings = []
-        let count = raw.count, rawCorners = Array(raw[first...] + raw[..<first])
 
         var dropped = 0
         // Türen und Fenster zuerst: RoomPlan meldet an derselben Stelle manchmal zusätzlich einen Durchgang.
@@ -80,6 +75,32 @@ extension ScannedPlan {
     }
 }
 
+extension RawScan {
+    var walls: [Surface] {
+        get throws {
+            let walls = surfaces.filter { $0.kind == .wall && $0.width > 0.03 }
+            guard walls.count >= 3 else { throw ScanError.tooFewWalls }
+            return walls
+        }
+    }
+
+    /// Ecken in der Reihenfolge von ScannedPlan, aber in den Koordinaten des Scans und der Punktwolke.
+    var corners: [Vec] { get throws { try traceOutline(walls).corners.fromLowerLeft } }
+
+    /// Höhe des Bodens in den Koordinaten des Scans.
+    var floor: Double { get throws { median(try walls.map { $0.elevation - $0.height / 2 }) } }
+}
+
+private extension Array where Element == Vec {
+    /// Index der Ecke, die im ausgerichteten Grundriss unten links liegt.
+    var lowerLeft: Int {
+        let s = aligned
+        return s.indices.min { s[$0].x + s[$0].y < s[$1].x + s[$1].y - 1e-6 }!
+    }
+    var fromLowerLeft: [Vec] { rotated(to: lowerLeft) }
+    func rotated(to first: Int) -> [Vec] { Array(self[first...] + self[..<first]) }
+}
+
 extension ScannedPlan.Opening {
     func overlaps(_ o: ScannedPlan.Opening) -> Bool {
         wall == o.wall && offset < o.offset + o.width && o.offset < offset + width && sill < o.sill + o.height && o.sill < sill + height
@@ -92,7 +113,8 @@ func median(_ values: [Double]) -> Double {
 }
 
 /// Verbindet einzelne Wände zu einem geschlossenen Umriss im Uhrzeigersinn.
-private func traceOutline(_ walls: [(Vec, Vec)]) throws -> (corners: [Vec], used: Int, patched: Bool) {
+private func traceOutline(_ surfaces: [RawScan.Surface]) throws -> (corners: [Vec], used: Int, patched: Bool) {
+    let walls = surfaces.map { ($0.center - $0.direction.unit * ($0.width / 2), $0.center + $0.direction.unit * ($0.width / 2)) }
     // Wandende e gehört zu Wand e / 2; e ^ 1 ist das andere Ende derselben Wand.
     let ends = walls.flatMap { [$0.0, $0.1] }
     var partner = [Int?](repeating: nil, count: ends.count)

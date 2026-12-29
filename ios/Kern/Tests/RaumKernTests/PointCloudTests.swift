@@ -69,7 +69,7 @@ final class PointCloudTests: XCTestCase {
     }
 
     func testExampleLiesOnWalls() {
-        let cloud = PointCloud(wallsOf: .example)
+        let cloud = PointCloud.example
         XCTAssertGreaterThan(cloud.count, 50_000)
         XCTAssertLessThan(cloud.ply().count, 5_000_000)
     }

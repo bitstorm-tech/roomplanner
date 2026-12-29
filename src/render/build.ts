@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { Project, Room, Vec2 } from '../../shared/model.ts';
 import { ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
+import { PROJECTION } from '../../shared/furniture.ts';
 import { buildFurniture } from './furniture.ts';
 import { buildGlassBlocks } from './glassBlocks.ts';
 import { Faces, Parts, type P3 } from './geometry.ts';
@@ -122,7 +123,7 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     try {
       const { group: piece, glass: panes } = await buildFurniture(f, { room: room.id, furniture: f.id });
       group.add(piece);
-      out.furniture.push(piece);
+      if (f.asset !== PROJECTION) out.furniture.push(piece);
       out.tracedOnly.push(...panes);
     } catch (e) {
       // Ein fehlendes Modell darf den Rest der Wohnung nicht verschwinden lassen.

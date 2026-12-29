@@ -9,6 +9,8 @@ export interface Scan {
   corners: Vec2[];
   walls: { scanned: number; measured?: number }[];
   openings: (Pick<Opening, 'type' | 'offset' | 'width' | 'height' | 'sill'> & { wall: number })[];
+  /** Vorsprünge, die nicht bis zur Decke reichen, z. B. eine Vorwand mit Spülkasten. */
+  projections?: { wall: number; offset: number; width: number; depth: number; height: number }[];
 }
 
 export interface ScanFit {

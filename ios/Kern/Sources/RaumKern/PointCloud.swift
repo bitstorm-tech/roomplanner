@@ -121,16 +121,35 @@ extension PointCloud {
         return data
     }
 
-    /// Punkte auf den Wänden eines Scans, zum Ausprobieren ohne LiDAR.
-    init(wallsOf raw: RawScan) {
-        self.init(spacing: 0.02)
-        for s in raw.surfaces where s.kind == .wall {
-            for a in stride(from: -s.width / 2, through: s.width / 2, by: 0.02) {
-                for h in stride(from: -s.height / 2, through: s.height / 2, by: 0.02) {
-                    let p = s.center + s.direction.unit * a
-                    insert(Point(position: SIMD3(Float(p.x), Float(p.y), Float(s.elevation + h)), hits: 2))
-                }
+    /// Liest die Punkte einer Datei, die ply() geschrieben hat.
+    static func read(ply data: Data) -> [Point]? {
+        guard let end = data.range(of: Data("end_header\n".utf8)),
+              let line = String(decoding: data[..<end.lowerBound], as: UTF8.self).split(separator: "\n").first(where: { $0.hasPrefix("element vertex ") }),
+              let count = Int(line.dropFirst("element vertex ".count)), count >= 0, data.count - end.upperBound == count * 14 else { return nil }
+        return data[end.upperBound...].withUnsafeBytes { b in
+            (0..<count).map { i in
+                func float(_ k: Int) -> Float { Float(bitPattern: UInt32(littleEndian: b.loadUnaligned(fromByteOffset: i * 14 + k * 4, as: UInt32.self))) }
+                return Point(position: SIMD3(float(0), float(1), float(2)), hits: UInt16(littleEndian: b.loadUnaligned(fromByteOffset: i * 14 + 12, as: UInt16.self)))
             }
         }
+    }
+
+    /// Beispielraum mit einer Vorwand in der Ecke, zum Ausprobieren ohne LiDAR.
+    static var example: PointCloud {
+        let raw = RawScan.example, corners = (try? raw.corners) ?? [], floor = (try? raw.floor) ?? 0
+        var cloud = PointCloud(spacing: 0.02)
+        func fill(_ from: Vec, _ a: Vec, _ width: Double, bottom: Double, height: Double) {
+            for s in stride(from: 0.005, to: width, by: 0.01) { for h in stride(from: 0.005, to: height, by: 0.01) {
+                let p = from + a.unit * s
+                cloud.insert(Point(position: SIMD3(Float(p.x), Float(p.y), Float(bottom + h)), hits: 2))
+            } }
+        }
+        for s in raw.surfaces where s.kind == .wall { fill(s.center - s.direction.unit * (s.width / 2), s.direction, s.width, bottom: s.elevation - s.height / 2, height: s.height) }
+        guard corners.count > 2 else { return cloud }
+        let end = corners[2], u = (end - corners[1]).unit, inward = Vec(u.y, -u.x), left = end - u * 0.9
+        fill(left + inward * 0.2, u, 0.9, bottom: floor, height: 1.2)
+        fill(left, inward, 0.2, bottom: floor, height: 1.2)
+        for n in stride(from: 0.005, to: 0.2, by: 0.01) { fill(left + inward * n, u, 0.9, bottom: floor + 1.195, height: 0.01) }
+        return cloud
     }
 }

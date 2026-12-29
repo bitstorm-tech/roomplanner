@@ -28,9 +28,9 @@ Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogen
 
 ### Punktwolke
 
-RoomPlan kennt nur Wände, Türen, Fenster und einige Möbel. Halbhohe Vorsprünge wie eine Vorwand am WC fehlen im Grundriss. Die App zeichnet deshalb beim Scan auch die Messpunkte des LiDAR auf. Damit Vorsprünge gut erfasst sind, langsam aus 1 bis 2 m Abstand von vorn, von oben und von den Seiten darüberschwenken.
+RoomPlan kennt nur Wände, Türen, Fenster und einige Möbel. Halbhohe Vorsprünge wie eine Vorwand am WC fehlen ihm. Die App zeichnet deshalb beim Scan auch die Messpunkte des LiDAR auf und sucht darin selbst danach. Gefundene Vorsprünge erscheinen im Grundriss, lassen sich nachmessen und gehen mit an den Raumplaner. Auch ein Schrank an der Wand kann als Vorsprung gelten, dann den Schalter **In den Raumplaner übernehmen** ausstellen. Damit Vorsprünge gut erfasst sind, langsam aus 1 bis 2 m Abstand von vorn, von oben und von den Seiten darüberschwenken.
 
-Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**. **Teilen → Punktwolke** gibt eine PLY-Datei aus, die auch Blender, MeshLab und CloudCompare öffnen. Der Raumplaner wertet sie noch nicht aus.
+Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**. **Teilen → Punktwolke** gibt eine PLY-Datei aus, die auch Blender, MeshLab und CloudCompare öffnen.
 
 ## Rechnung
 
@@ -39,10 +39,17 @@ Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt
 - `ScannedPlan` verbindet die einzelnen Wände aus RoomPlan zu einem Umriss und ordnet ihm die Öffnungen zu.
 - `AdjustedPlan` gleicht Scan und Laser nach der Methode der kleinsten Quadrate aus. Lasermaße zählen mit ±2 mm, der Scan mit einigen Zentimetern. Rechte Winkel gelten als exakt, solange die Lasermaße dazu passen. Aus derselben Rechnung stammt die Unsicherheit jeder Wand. Die angenommene Genauigkeit des Scans ist geschätzt und steht in `Sigma`.
 - `PointCloud` fasst die Tiefenbilder zur Punktwolke zusammen. Ihre Koordinaten sind die der Rohdaten, z ist die Höhe.
+- `Projection` sucht Vorsprünge: waagerechte Flächen, die an eine Wand anschließen und unter deren Vorderkante eine senkrechte Fläche steht. Der Scan verschiebt sich unterwegs um 1 bis 3 cm gegen sich selbst, deshalb zählt der Abstand zu Wand und Boden direkt daneben.
 - `ScanFile` ist das Dateiformat für die Befehle `import_scan` und `replace_with_scan`.
 
 ```bash
 swift test --package-path ios/Kern
+```
+
+Einen eigenen Scan (`<Name>.rohdaten.json` und `<Name>.ply` in einem Ordner) am Mac auswerten:
+
+```bash
+SCAN="$HOME/Downloads/Raum 1" swift test --package-path ios/Kern --filter testOwnScan
 ```
 
 Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:

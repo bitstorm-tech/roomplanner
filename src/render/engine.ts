@@ -730,7 +730,8 @@ export class Engine {
     if (!this.built) return null;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(screen, this.camera);
-    const h = ray.intersectObject(this.built.root, true).find((x) => x.object.userData.room && !(this.bare && x.object.userData.furniture) && (x.object.visible || x.object.userData.opening || x.object.userData.furniture));
+    const { furniture: pieces } = this.built, hidden = (o: THREE.Object3D | null): boolean => !!o && (pieces.includes(o) || hidden(o.parent));
+    const h = ray.intersectObject(this.built.root, true).find((x) => x.object.userData.room && !(this.bare && hidden(x.object)) && (x.object.visible || x.object.userData.opening || x.object.userData.furniture));
     if (!h) return null;
     const { room, wall, opening, furniture, part } = h.object.userData as Surface;
     return { room, wall, opening, furniture, part, at: [h.point.x, -h.point.z, h.point.y] };
