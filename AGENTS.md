@@ -7,4 +7,3 @@
 - Schreibe aussagekräftige Commit-Nachrichten auf Deutsch.
 - Kein Force-Push auf `main`. Wurde der Push abgelehnt, zuerst die Änderungen von `origin/main` übernehmen.
 - Das Repository ist öffentlich: keine Zugangsdaten und keine Daten aus `data/`.
-- Als Commit-Autor gilt die in Git eingestellte Adresse. Nicht durch die noreply-Adresse von GitHub ersetzen.
