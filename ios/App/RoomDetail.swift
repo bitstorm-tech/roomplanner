@@ -79,10 +79,13 @@ struct RoomDetail: View {
                     if let cloud {
                         Section {
                             LabeledContent("Größe", value: CloudFile.size(cloud.bytes))
+                            debugLink
                             Button("Punktwolke löschen", role: .destructive) { deletingCloud = true }
                         } header: { Text("Punktwolke") } footer: {
                             Text("Alle Messpunkte des LiDAR. Wände und Vorsprünge sind daraus schon bestimmt und bleiben nach dem Löschen erhalten." + (record.survey?.aligned == false ? " Diese Aufnahme stammt aus einer früheren Version der App. Ein neuer Scan rechnet auch die Verschiebung beim Gehen heraus." : ""))
                         }
+                    } else {
+                        Section { debugLink }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -95,7 +98,7 @@ struct RoomDetail: View {
                 // Erst das Eingabefeld verlassen, damit der letzte Wert mitgeht.
                 if focus == nil {
                     Button("Raum löschen", systemImage: "trash", role: .destructive) { onDelete(record) }
-                    shareMenu
+                    shareLink
                 } else { Button("Fertig") { focus = nil } }
             }
         }
@@ -153,13 +156,17 @@ struct RoomDetail: View {
         }
     }
 
-    private var shareMenu: some View {
-        let file = ScanFile(record), name = String(file.fileName.dropLast(".raumscan.json".count))
-        return Menu {
-            ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, content: .data((try? file.data) ?? Data())), preview: SharePreview(record.name))
-            ShareLink("Rohdaten des Scans", item: SharedFile(name: "\(name).rohdaten.json", content: .data((try? JSONEncoder().encode(record.raw)) ?? Data())), preview: SharePreview("Rohdaten \(record.name)"))
-            if let cloud { ShareLink("Punktwolke (\(CloudFile.size(cloud.bytes)))", item: SharedFile(name: "\(name).ply", content: .file(cloud.url)), preview: SharePreview("Punktwolke \(record.name)")) }
-        } label: { Label("Teilen", systemImage: "square.and.arrow.up") }
+    private var shareLink: some View {
+        let file = ScanFile(record)
+        return ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, content: .data((try? file.data) ?? Data())), preview: SharePreview(record.name))
+    }
+
+    /// Was RoomPlan und LiDAR geliefert haben, vor der eigenen Rechnung. Der Raumplaner braucht es nicht.
+    private var debugLink: some View {
+        let name = String(ScanFile(record).fileName.dropLast(".raumscan.json".count))
+        var files = [SharedFile(name: "\(name).rohdaten.json", content: .data((try? JSONEncoder().encode(record.raw)) ?? Data()))]
+        if let cloud { files.append(SharedFile(name: "\(name).ply", content: .file(cloud.url))) }
+        return ShareLink("Daten zur Fehlersuche teilen", items: files) { SharePreview($0.name) }
     }
 
     private func detail(value: Double, scan: Double, uncertainty: Double) -> String {

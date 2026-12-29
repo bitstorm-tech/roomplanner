@@ -22,7 +22,7 @@ Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xco
 2. Die blaue Wand mit dem Laser nachmessen und den Wert eintragen, **Weiter** springt zur nächsten. Grüne Wände sind auf 1 cm bestimmt, orange noch nicht. In einem rechteckigen Raum reichen zwei Wände.
 3. Zur Kontrolle die gestrichelte Diagonale messen. Sie zeigt, ob die Ecken wirklich rechtwinklig sind.
 4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
-5. **Teilen → An den Raumplaner**, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
+5. Oben auf **Teilen** tippen, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken. Gibt es den Raum dort schon, stattdessen den Raum auswählen und **Durch Scan ersetzen** klicken.
 
 Eine schräge Decke meldet die App als Hinweis, im Raumplaner wird sie von Hand ergänzt. Gebogene Wände werden gerade.
 
@@ -41,7 +41,9 @@ Aus den Messpunkten bestimmt die App auch die Wände und die Raumhöhe neu, Room
 
 Beim Scannen speichert die App kurze Abschnitte von höchstens einigen Sekunden und schiebt sie danach so übereinander, dass gemeinsam gesehene Flächen aufeinanderliegen. Das hilft am meisten, wenn man Wände mehrmals und zum Schluss noch einmal den Anfang erfasst. Aufnahmen aus früheren Versionen der App lassen sich nicht mehr ausrichten, ihre Wände wertet die App trotzdem aus.
 
-Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**. **Teilen → Punktwolke** gibt eine PLY-Datei aus, die auch Blender, MeshLab und CloudCompare öffnen.
+Die Punkte sind auf ein Raster von 1 cm zusammengefasst, ein kleiner Raum belegt wenige Megabyte. Ab 3 Millionen Punkten wird das Raster gröber, die Datei bleibt so unter 50 MB. Fotos speichert die App nicht, und das iCloud-Backup enthält die Punktwolke nicht. Unten auf der Seite des Raums stehen Größe und **Punktwolke löschen**.
+
+**Daten zur Fehlersuche teilen** an derselben Stelle gibt zwei Dateien auf einmal aus: die Rohdaten von RoomPlan (`.rohdaten.json`) und die Punktwolke (`.ply`). Der Raumplaner braucht sie nicht. Die Punktwolke öffnen auch Blender, MeshLab und CloudCompare.
 
 ## Rechnung
 
