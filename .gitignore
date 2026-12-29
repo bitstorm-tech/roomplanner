@@ -36,3 +36,9 @@ data/
 # Betriebssystem
 .DS_Store
 Thumbs.db
+
+# Xcode
+xcuserdata/
+.build/
+# Eigene Signatur für die iPhone-App
+ios/Lokal.xcconfig

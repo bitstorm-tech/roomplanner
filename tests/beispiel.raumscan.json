@@ -1,0 +1,81 @@
+{
+  "corners" : [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      4.1998
+    ],
+    [
+      3.1002,
+      4.1998
+    ],
+    [
+      3.1002,
+      2.7108
+    ],
+    [
+      4.9998,
+      2.7108
+    ],
+    [
+      4.9998,
+      0
+    ]
+  ],
+  "format" : "raumplaner-scan",
+  "height" : 2.5,
+  "name" : "Beispielraum",
+  "openings" : [
+    {
+      "height" : 1.33,
+      "offset" : 1.319,
+      "sill" : 0.88,
+      "type" : "window",
+      "wall" : 1,
+      "width" : 1.38
+    },
+    {
+      "height" : 1.3,
+      "offset" : 0.6131,
+      "sill" : 0.9,
+      "type" : "window",
+      "wall" : 5,
+      "width" : 1.1
+    },
+    {
+      "height" : 2.03,
+      "offset" : 0.5094,
+      "sill" : 0,
+      "type" : "door",
+      "wall" : 6,
+      "width" : 0.87
+    }
+  ],
+  "version" : 1,
+  "walls" : [
+    {
+      "measured" : 4.2,
+      "scanned" : 4.16
+    },
+    {
+      "measured" : 3.1,
+      "scanned" : 3.07
+    },
+    {
+      "scanned" : 1.47
+    },
+    {
+      "scanned" : 1.87
+    },
+    {
+      "scanned" : 2.68
+    },
+    {
+      "measured" : 5,
+      "scanned" : 4.95
+    }
+  ]
+}

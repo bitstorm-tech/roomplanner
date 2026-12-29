@@ -1,0 +1,197 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Ein Raum: Grundriss, Lasermaße eintragen, an den Raumplaner schicken.
+struct RoomDetail: View {
+    enum Field: Hashable {
+        enum Part: Hashable { case offset, width, height, sill }
+        case wall(Int), diagonal, height, opening(Int, Part)
+    }
+
+    @Environment(RoomStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+    @State var record: ScanRecord
+    @FocusState private var focus: Field?
+
+    var body: some View {
+        let plan = record.adjusted, scanned = record.plan.corners.wallLengths, lengths = plan.corners.wallLengths
+        let next = plan.nextWall(record.measurements), diagonal = record.plan.corners.controlDiagonal
+        let checking = focus == .diagonal || (focus == nil && next == nil && record.measurements.diagonal == nil)
+
+        VStack(spacing: 0) {
+            PlanView(plan: plan, wall: focusedWall ?? (focus == nil ? next : nil), diagonal: checking ? diagonal : nil)
+                .frame(height: focus == nil ? 280 : 190)
+            ScrollViewReader { list in
+                guide(plan, next: next, canCheck: diagonal != nil && record.measurements.diagonal == nil) { advance(list) }
+                Form {
+                    if !plan.warnings.isEmpty || !record.plan.notes.isEmpty {
+                        Section("Bitte prüfen") {
+                            ForEach(plan.warnings, id: \.self) { Text($0).foregroundStyle(.red) }
+                            ForEach(record.plan.notes, id: \.self) { Text($0) }
+                        }
+                    }
+
+                    Section {
+                        ForEach(plan.corners.indices, id: \.self) { i in
+                            MeasureRow(title: "Wand \(i + 1)", detail: detail(value: lengths[i], scan: scanned[i], uncertainty: plan.uncertainty[i]), value: $record.measurements.walls[i], focus: $focus, field: .wall(i))
+                        }
+                        if let d = diagonal {
+                            MeasureRow(title: "Diagonale", detail: "\(meters((plan.corners[d.from] - plan.corners[d.to]).length)), im Grundriss gestrichelt", value: Binding {
+                                record.measurements.diagonal?.length
+                            } set: { record.measurements.diagonal = $0.map { .init(from: d.from, to: d.to, length: $0) } }, focus: $focus, field: .diagonal)
+                        }
+                        MeasureRow(title: "Raumhöhe", detail: "Scan \(meters(record.plan.height))", value: $record.measurements.height, focus: $focus, field: .height)
+                    } header: { Text("Lasermaße in Metern") } footer: {
+                        Text("Von Ecke zu Ecke messen, dicht an der Wand entlang und über den Möbeln. Das Lasergerät muss ab seiner Hinterkante messen.")
+                    }
+
+                    ForEach(Array(plan.openings.enumerated()), id: \.offset) { k, o in
+                        Section("\(o.kind.title) in Wand \(o.wall + 1)") {
+                            MeasureRow(title: "Abstand links", detail: meters(o.offset), value: opening(k, \.offset), allowsZero: true, focus: $focus, field: .opening(k, .offset))
+                            MeasureRow(title: "Breite", detail: meters(o.width), value: opening(k, \.width), focus: $focus, field: .opening(k, .width))
+                            MeasureRow(title: "Höhe", detail: meters(o.height), value: opening(k, \.height), focus: $focus, field: .opening(k, .height))
+                            if o.kind == .window { MeasureRow(title: "Brüstung", detail: meters(o.sill), value: opening(k, \.sill), allowsZero: true, focus: $focus, field: .opening(k, .sill)) }
+                        }
+                    }
+
+                    Section("Raum") { TextField("Name", text: $record.name) }
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .navigationTitle(record.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                // Erst das Eingabefeld verlassen, damit der letzte Wert mitgeht.
+                if focus == nil { shareMenu } else { Button("Fertig") { focus = nil } }
+            }
+        }
+        .onChange(of: record) { store.update(record) }
+        .onChange(of: scenePhase) { if scenePhase != .active { focus = nil } }
+    }
+
+    /// Nächster Schritt, immer sichtbar unter dem Grundriss.
+    private func guide(_ plan: AdjustedPlan, next: Int?, canCheck: Bool, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if focus != nil {
+                Button("Weiter", action: action).frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                Text(next != nil
+                    ? "Orange Wände sind noch ungenauer als 1 cm. Die blaue bringt am meisten."
+                    : plan.square ? "Alle Wände sind auf 1 cm genau bestimmt, sofern die Ecken rechtwinklig sind." : "Alle Wände sind auf 1 cm genau bestimmt. Die Ecken sind nicht ganz rechtwinklig.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if let next { Button("Wand \(next + 1) nachmessen", action: action) } else if canCheck { Button("Zur Kontrolle die Diagonale messen", action: action) }
+            }
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal).padding(.bottom, 12)
+    }
+
+    /// Übernimmt das offene Feld und springt zum Maß, das jetzt am meisten bringt.
+    private func advance(_ list: ScrollViewProxy) {
+        focus = nil
+        Task {
+            // Erst nach dem Verlassen des Felds steht der neue Wert im Raum.
+            try? await Task.sleep(for: .milliseconds(100))
+            let m = record.measurements, target: Field
+            if let next = record.adjusted.nextWall(m) { target = .wall(next) }
+            else if m.diagonal == nil, record.plan.corners.controlDiagonal != nil { target = .diagonal }
+            else if m.height == nil { target = .height }
+            else { return }
+            // Zeilen außerhalb des Bildschirms gibt es noch nicht, sie lassen sich erst nach dem Scrollen bearbeiten.
+            list.scrollTo(target, anchor: .center)
+            try? await Task.sleep(for: .milliseconds(100))
+            focus = target
+        }
+    }
+
+    private var focusedWall: Int? {
+        switch focus {
+        case let .wall(i): i
+        case let .opening(k, _): record.plan.openings[k].wall
+        default: nil
+        }
+    }
+
+    private var shareMenu: some View {
+        let file = ScanFile(record)
+        return Menu {
+            ShareLink("An den Raumplaner", item: SharedFile(name: file.fileName, data: (try? file.data) ?? Data()), preview: SharePreview(record.name))
+            ShareLink("Rohdaten des Scans", item: SharedFile(name: "\(file.fileName.dropLast(".raumscan.json".count)).rohdaten.json", data: (try? JSONEncoder().encode(record.raw)) ?? Data()), preview: SharePreview("Rohdaten \(record.name)"))
+        } label: { Label("Teilen", systemImage: "square.and.arrow.up") }
+    }
+
+    private func detail(value: Double, scan: Double, uncertainty: Double) -> String {
+        uncertainty <= AdjustedPlan.goal ? "\(meters(value, digits: 3)), Scan \(meters(scan))" : "\(meters(value)), etwa ±\(Int((uncertainty * 100).rounded(.up))) cm"
+    }
+
+    private func opening(_ k: Int, _ part: WritableKeyPath<Measurements.Opening, Double?>) -> Binding<Double?> {
+        Binding { record.measurements.openings[k]?[keyPath: part] } set: { record.measurements.openings[k, default: .init()][keyPath: part] = $0 }
+    }
+}
+
+/// Zeile mit Eingabefeld. Der Wert gilt, sobald das Feld verlassen wird.
+private struct MeasureRow: View {
+    let title: String, detail: String
+    @Binding var value: Double?
+    var allowsZero = false
+    var focus: FocusState<RoomDetail.Field?>.Binding
+    let field: RoomDetail.Field
+    @State private var text = ""
+    @State private var invalid = false
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(invalid ? "Bitte eine Zahl in Metern eingeben, z. B. 4,125" : detail).font(.subheadline).foregroundStyle(invalid ? .red : .secondary)
+            }
+            Spacer()
+            TextField("Laser", text: $text)
+                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90)
+                .focused(focus, equals: field)
+                .accessibilityLabel("\(title), Lasermaß in Metern")
+        }
+        .id(field)
+        .contentShape(.rect)
+        .onTapGesture { focus.wrappedValue = field }
+        .onAppear { text = shown }
+        .onDisappear(perform: commit)
+        .onChange(of: focus.wrappedValue) { old, new in if old == field, new != field { commit() } }
+    }
+
+    private var shown: String {
+        value.map { v in
+            let s = decimal(v, digits: 4)
+            // Millimeter immer zeigen, Zehntel nur, wenn es welche gibt.
+            return s.hasSuffix("0") ? String(s.dropLast()) : s
+        } ?? ""
+    }
+
+    private func commit() {
+        guard text != shown else { return }
+        let typed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        if typed.isEmpty { value = nil; invalid = false; return }
+        guard let v = Double(typed), v.isFinite, v < 100, allowsZero ? v >= 0 : v >= 0.02 else { invalid = true; return }
+        invalid = false
+        value = v
+        text = shown
+    }
+}
+
+/// Datei, die beim Teilen ihren Namen behält.
+struct SharedFile: Transferable {
+    let name: String, data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .json) { file in
+            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: file.name)
+            try file.data.write(to: url)
+            return SentTransferredFile(url)
+        }
+    }
+}

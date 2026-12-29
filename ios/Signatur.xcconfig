@@ -1,0 +1,6 @@
+// Persönliche Angaben stehen in Lokal.xcconfig. Die Datei liegt nicht im Repository.
+// Inhalt zum Beispiel:
+//   DEVELOPMENT_TEAM = ABCDE12345
+PRODUCT_BUNDLE_IDENTIFIER = app.raumplaner.raumscan
+CODE_SIGN_STYLE = Automatic
+#include? "Lokal.xcconfig"

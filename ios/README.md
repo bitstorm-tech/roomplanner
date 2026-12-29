@@ -1,0 +1,45 @@
+# Raumscan
+
+iPhone-App, die einen Raum mit dem LiDAR scannt, die Lasermaße dazunimmt und das Ergebnis als Datei an den Raumplaner gibt.
+
+Der Scan liefert die Form des Raums und die Lage von Türen und Fenstern. Er allein ist nur auf einige Zentimeter genau. Die Maße kommen deshalb von einem Laser-Entfernungsmesser.
+
+## Installieren
+
+Voraussetzungen: iPhone Pro ab Modell 12 oder iPad Pro ab 2020, iOS 17 oder neuer, ein Mac mit Xcode.
+
+1. In Xcode unter **Settings → Accounts** mit der Apple-ID anmelden. Eine kostenlose genügt.
+2. Das iPhone per Kabel anschließen und dem Mac vertrauen. Auf dem iPhone unter **Einstellungen → Datenschutz & Sicherheit** den Entwicklermodus einschalten.
+3. `ios/Lokal.xcconfig` mit der eigenen Team-Kennung anlegen: `DEVELOPMENT_TEAM = ABCDE12345`. Die Datei bleibt außerhalb des Repositorys. Ist die Bundle-ID schon vergeben, dort auch `PRODUCT_BUNDLE_IDENTIFIER` ändern.
+4. `ios/Raumscan.xcodeproj` öffnen, oben das iPhone wählen und starten.
+5. Beim ersten Start auf dem iPhone unter **Einstellungen → Allgemein → VPN und Geräteverwaltung** dem eigenen Zertifikat vertrauen.
+
+Mit einer kostenlosen Apple-ID läuft die App sieben Tage, danach erneut aus Xcode starten. Die gespeicherten Räume bleiben dabei erhalten.
+
+## Benutzen
+
+1. **Raum scannen**: langsam einmal an allen Wänden entlanggehen, jede Ecke bis zum Boden und zur Decke erfassen. Licht an, Türen zu, Spiegel möglichst abhängen.
+2. Die blaue Wand mit dem Laser nachmessen und den Wert eintragen, **Weiter** springt zur nächsten. Grüne Wände sind auf 1 cm bestimmt, orange noch nicht. In einem rechteckigen Raum reichen zwei Wände.
+3. Zur Kontrolle die gestrichelte Diagonale messen. Sie zeigt, ob die Ecken wirklich rechtwinklig sind.
+4. Raumhöhe sowie Lage und Größe von Türen und Fenstern nachmessen, soweit sie wichtig sind.
+5. **Teilen → An den Raumplaner**, per AirDrop an den Mac schicken und dort im Raumplaner auf **Scan importieren** klicken.
+
+Dachschrägen erkennt der Scan nicht, sie werden im Raumplaner ergänzt. Gebogene Wände werden gerade.
+
+## Rechnung
+
+`Kern/` enthält alles, was ohne iPhone auskommt:
+
+- `ScannedPlan` verbindet die einzelnen Wände aus RoomPlan zu einem Umriss und ordnet ihm die Öffnungen zu.
+- `AdjustedPlan` gleicht Scan und Laser nach der Methode der kleinsten Quadrate aus. Lasermaße zählen mit ±2 mm, der Scan mit einigen Zentimetern. Rechte Winkel gelten als exakt, solange die Lasermaße dazu passen. Aus derselben Rechnung stammt die Unsicherheit jeder Wand. Die angenommene Genauigkeit des Scans ist geschätzt und steht in `Sigma`.
+- `ScanFile` ist das Dateiformat für den Befehl `import_scan`.
+
+```bash
+swift test --package-path ios/Kern
+```
+
+Die Tests vergleichen auch `tests/beispiel.raumscan.json`, mit der `bun test` den Import prüft. Nach einer gewollten Änderung an Format oder Rechnung neu schreiben:
+
+```bash
+BEISPIEL_SCHREIBEN=1 swift test --package-path ios/Kern
+```

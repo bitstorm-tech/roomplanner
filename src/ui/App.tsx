@@ -20,7 +20,7 @@ const clock = (h: number) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null), [online, setOnline] = useState(true), [mode, setMode] = useState<Mode>('room'), [selection, setSelection] = useState<Selection>({});
   const [status, setStatus] = useState<RenderStatus>({ mode: 'live', phase: 'idle', samples: 0, target: 0 }), [gpuError, setGpuError] = useState(''), [error, setError] = useState<{ text: string; hint?: string } | null>(null), [agentOpen, setAgentOpen] = useState(false), [locked, setLocked] = useState(false), unlockedAt = useRef(-Infinity), [catalog, setCatalog] = useState<CatalogItem[]>([]), [marking, setMarking] = useState(false), [measuring, setMeasuring] = useState(() => localStorage.getItem('bemassung') !== 'aus'), [bare, setBare] = useState(false);
-  const canvas = useRef<HTMLCanvasElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
+  const canvas = useRef<HTMLCanvasElement>(null), scanFile = useRef<HTMLInputElement>(null), engine = useRef<Engine | null>(null), ready = useRef<Promise<Engine> | null>(null), latest = useRef<Snapshot | null>(null), framed = useRef('');
 
   const run = useCallback(async (tool: string, args: object = {}) => {
     try {
@@ -122,6 +122,16 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   }, [run, selection, marking, canMark, canMeasure, toggleMeasuring, canBare, toggleBare]);
 
+  /** Datei aus der iPhone-App "Raumscan" als neuen Raum übernehmen und im Grundriss zeigen. */
+  const importScan = async (file: File) => {
+    const scan = await file.text().then(JSON.parse).catch(() => null);
+    if (scan?.format !== 'raumplaner-scan') return setError({ text: `„${file.name}“ ist kein Raumscan.`, hint: 'Gebraucht wird die Datei mit der Endung .raumscan.json aus der iPhone-App.' });
+    const r = await run('import_scan', scan);
+    if (!r) return;
+    setMode('plan');
+    setSelection({ room: r.changed[0] });
+  };
+
   const go = (m: Mode, room = selection.room) => {
     setMode(m);
     if (m !== 'plan' && project?.rooms.length) engine.current?.setPose(resolveView(project, { ...(m === 'room' ? { view: 'room', room } : { view: 'overview' }), aspect: engine.current.aspect }));
@@ -157,6 +167,8 @@ export function App() {
             </div>
           ))}
           <button className="add" onClick={() => setSelection({})}>Raum hinzufügen</button>
+          <button className="add" disabled={!project} onClick={() => scanFile.current?.click()}>Scan importieren</button>
+          <input ref={scanFile} type="file" accept=".json,application/json" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importScan(file); }} />
         </nav>
         {day && (
           <div className="light">

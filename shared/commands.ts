@@ -432,6 +432,48 @@ export const COMMANDS: Command[] = [
   }),
 
   define({
+    name: 'import_scan',
+    title: 'Raumscan übernehmen',
+    description:
+      'Legt einen Raum mit Türen, Fenstern und Durchgängen aus einer Datei der iPhone-App "Raumscan" (*.raumscan.json) an. Den Inhalt der Datei unverändert als Argumente übergeben. Der Raum steht danach rechts neben den vorhandenen; mit update_room (moveTo, rotate) an seinen Platz schieben. notes nennt, welche Wände nur gescannt und nicht mit dem Laser nachgemessen sind.',
+    input: z.strictObject({
+      format: z.literal('raumplaner-scan'),
+      version: z.literal(1),
+      name: z.string().min(1).max(80).describe('Anzeigename des Raums.'),
+      height: meters(1, 20, 'Lichte Raumhöhe.'),
+      corners: z.array(vec2).min(3).max(100).describe('Innenecken im Uhrzeigersinn. Wand 1 verläuft von der ersten zur zweiten Ecke.'),
+      walls: z.array(z.strictObject({ scanned: z.number().positive(), measured: z.number().positive().optional() })).describe('Je Wand die Länge aus dem Scan und, falls nachgemessen, die mit dem Laser.'),
+      openings: z
+        .array(
+          z.strictObject({
+            type: z.enum(['door', 'window', 'passage']),
+            wall: z.int().min(1).describe('Nummer der Wand, gezählt ab 1.'),
+            offset: meters(0, 100, 'Abstand der linken Kante vom linken Wandende, von innen gesehen.'),
+            width: meters(0.2, 20, 'Breite.'),
+            height: meters(0.2, 10, 'Höhe.'),
+            sill: meters(0, 8, 'Unterkante über dem Boden.'),
+          }),
+        )
+        .max(100),
+    }),
+    run(ctx, a) {
+      const n = a.corners.length;
+      if (a.walls.length !== n || a.openings.some((o) => o.wall > n)) throw new CommandError('invalid_scan', 'Die Scan-Datei passt nicht zusammen: Ecken, Wände und Öffnungen widersprechen sich.', 'Datei in der iPhone-App neu teilen.');
+      if (signedArea(a.corners) > 0) throw new CommandError('invalid_scan', 'Die Ecken der Scan-Datei laufen gegen den Uhrzeigersinn.', 'Datei in der iPhone-App neu teilen.');
+      const step = (name: string, args: object) => { const c = COMMAND_BY_NAME.get(name)!; c.run(ctx, parseArgs(c.input, args, name)); };
+      const at = ctx.project.rooms.length ? [round(bounds(ctx.project.rooms.flatMap((r) => r.points)).maxX + 1), 0] : [0, 0];
+      step('create_room', { name: a.name, points: a.corners, height: a.height, at });
+      const room = ctx.project.rooms.at(-1)!;
+      if (room.points.length !== n) throw new CommandError('invalid_scan', 'In der Scan-Datei liegen zwei Ecken aufeinander.', 'Raum in der iPhone-App prüfen oder neu scannen.');
+      for (const { wall, ...o } of a.openings) step('add_opening', { ...o, wall: room.walls[wall - 1].id });
+      const open = a.walls.flatMap((w, i) => (w.measured === undefined ? [room.walls[i].id] : []));
+      if (open.length) ctx.notes.push(`Nicht mit dem Laser nachgemessen: ${open.join(', ')}. Ihre Länge folgt aus dem Scan und den übrigen Maßen.`);
+      const off = Math.max(0, ...a.walls.map((w) => (w.measured === undefined ? 0 : Math.abs(w.measured - w.scanned))));
+      if (open.length < n) ctx.notes.push(`Größte Abweichung des Scans vom Laser: ${round(off * 100, 1)} cm.`);
+    },
+  }),
+
+  define({
     name: 'update_room',
     title: 'Raum ändern',
     description: 'Ändert Name, Höhe, Dachschrägen, Oberflächen, Sockelleiste oder Lage eines Raums. Nur angegebene Felder ändern sich.',

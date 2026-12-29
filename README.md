@@ -82,6 +82,10 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 **Nackter Raum (N)** blendet alle Möbel aus und wieder ein, auch mit der Taste `N` beim Umsehen: in der 3D-Ansicht, im Grundriss und auf Fotos, samt ihrem Schatten. Gelöscht wird dabei nichts. Türen, Fenster, Deckenlampe und Markierungen bleiben sichtbar. Wer ein Möbel in der Liste wählt oder neu aufstellt, blendet alle wieder ein. Agenten rendern mit `render_view` und `furniture: false` ohne Möbel, unabhängig vom Schalter in der App.
 
+## Räume mit dem iPhone scannen
+
+Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, rechnet nachgemessene Lasermaße ein und gibt eine Datei `*.raumscan.json` aus. **Scan importieren** in der Raumliste legt daraus den Raum mit Türen und Fenstern an, Agenten nutzen dafür `import_scan`.
+
 ## Möbelkatalog
 
 Der Katalog enthält Modelle echter Möbel und gilt für alle Projekte. Der Normalfall: Ein Möbel ist eine TypeScript-Datei in `src/models/`, z. B. `schrank-eiche.ts`, gebaut aus Quadern, Rahmen, Zylindern und eigener Geometrie. Aufbau: `src/render/defineModel.ts`, Beispiel: `src/example/kleiderschrank.ts`.
@@ -114,6 +118,7 @@ Für Sofas, Kissen und fertige Herstellermodelle gibt es den Weg über GLB-Datei
 | `src/render/` | Szene, Himmel und Sonne, Echtzeitansicht, Path-Tracing |
 | `src/models/` | Möbel, eine Datei je Möbel |
 | `src/ui/` | Oberfläche |
+| `ios/` | iPhone-App Raumscan |
 | `scripts/textures.ts` | erzeugt die Oberflächentexturen (`bun run textures`) |
 
 Ein neuer Befehl in `shared/commands.ts` steht automatisch in MCP, REST, OpenAPI und `apply_batch` bereit.
