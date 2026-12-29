@@ -84,10 +84,10 @@ export function createTools(store: Store, clients: Clients, assets: Assets, phot
     {
       name: 'list_materials',
       title: 'Materialien',
-      description: 'Listet alle Oberflächen für Boden, Wand und Decke.',
+      description: 'Listet alle Oberflächen für Boden, Wand und Decke. Fliesen nennen unter tiles ihre Vorgaben für Format, Fuge, Verband und Glanz; jeder Wert lässt sich in der Oberfläche ändern.',
       input: z.strictObject({ surface: z.enum(['floor', 'wall', 'ceiling']).optional() }),
       readOnly: true,
-      run: async (a) => ({ data: { materials: MATERIALS.filter((m) => !a.surface || m.kinds.includes(a.surface)).map(({ id, name, description, kinds, color }) => ({ id, name, description, surfaces: kinds, defaultColor: color })) } }),
+      run: async (a) => ({ data: { materials: MATERIALS.filter((m) => !a.surface || m.kinds.includes(a.surface)).map(({ id, name, description, kinds, color, tiles }) => ({ id, name, description, surfaces: kinds, defaultColor: color, ...(tiles ? { tiles } : {}) })) } }),
     },
     {
       name: 'list_assets',

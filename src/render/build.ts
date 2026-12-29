@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import type { Project, Room, Vec2 } from '../../shared/model.ts';
-import { ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
+import { capTop, ceilingHeightAt, ceilingPieces, heightOnTop, interiorPoint, mul, add, outerCorners, sub, dot, cross, wallFrame, wallHoles, wallTop, type WallHole } from '../../shared/geometry.ts';
 import { PROJECTION } from '../../shared/furniture.ts';
+import { MATERIAL_BY_ID } from '../../shared/materials.ts';
 import { buildFurniture } from './furniture.ts';
 import { buildGlassBlocks } from './glassBlocks.ts';
 import { Faces, Parts, type P3 } from './geometry.ts';
@@ -50,7 +51,12 @@ export async function buildScene(p: Project): Promise<BuiltScene> {
 
 async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE.Group> {
   const group = new THREE.Group();
-  const [floorMat, ceilMat, ...wallMats] = await Promise.all([surfaceMaterial(room.floor), surfaceMaterial(room.ceiling), ...room.walls.map((w) => surfaceMaterial(w.finish ?? room.wallFinish))]);
+  const finishes = room.walls.map((w) => w.finish ?? room.wallFinish);
+  const [[floorMat, ceilMat], wallMats, lowerMats] = await Promise.all([
+    Promise.all([surfaceMaterial(room.floor), surfaceMaterial(room.ceiling)]),
+    Promise.all(finishes.map((f) => surfaceMaterial(f))),
+    Promise.all(finishes.map((f) => (f.lower ? surfaceMaterial(f.lower) : null))),
+  ]);
   const mesh = (parent: THREE.Object3D, f: Faces, m: THREE.Material, userData: object) => {
     if (f.empty) return null;
     const x = new THREE.Mesh(f.build(), m);
@@ -89,7 +95,9 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     const s0 = dot(sub(outer[i].start, f.start), f.dir), s1 = dot(sub(outer[i].end, f.start), f.dir);
 
     const inner = new Faces(), outside = new Faces(), cap = new Faces(), reveal = new Faces(), sill = new Faces();
-    wallFace(inner, 0, f.length, 0, 1, top, holes);
+    const lower = finishes[i].lower, split = lower?.height ?? 0, depth = lower ? (MATERIAL_BY_ID.get(lower.material)?.depth ?? 0) : 0, low = new Faces();
+    wallFace(inner, 0, f.length, 0, 1, top, holes, split);
+    if (lower) lowerFace(low, room, i, top, holes, split, depth);
     wallFace(outside, s0, s1, -t, -1, top, holes);
     const cuts = [0, ...top.slice(1, -1).map((q) => q[0]), f.length];
     for (let k = 0; k + 1 < cuts.length; k++) {
@@ -98,11 +106,17 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     }
     for (const h of holes) {
       const { from: a, to: b, bottom: lo, top: hi } = h, uv = (q: P3): [number, number] => [q[0] + q[2], q[1]];
-      reveal.quad([[a, lo, 0], [a, hi, 0], [a, hi, -t], [a, lo, -t]], [1, 0, 0], uv);
-      reveal.quad([[b, lo, 0], [b, hi, 0], [b, hi, -t], [b, lo, -t]], [-1, 0, 0], uv);
-      reveal.quad([[a, hi, 0], [b, hi, 0], [b, hi, -t], [a, hi, -t]], [0, -1, 0], (q) => [q[0], q[2]]);
+      // Die Laibung setzt die Oberfläche fort, auch die eines unteren Teils.
+      const mid = Math.min(hi, Math.max(lo, split));
+      for (const [to, y0, y1, z] of [[low, lo, mid, depth], [reveal, mid, hi, 0]] as const) {
+        if (y1 - y0 < 1e-6) continue;
+        to.quad([[a, y0, z], [a, y1, z], [a, y1, -t], [a, y0, -t]], [1, 0, 0], uv);
+        to.quad([[b, y0, z], [b, y1, z], [b, y1, -t], [b, y0, -t]], [-1, 0, 0], uv);
+      }
+      const [over, zo] = hi < split ? ([low, depth] as const) : ([reveal, 0] as const), [under, zu] = lo < split ? ([low, depth] as const) : ([reveal, 0] as const);
+      over.quad([[a, hi, zo], [b, hi, zo], [b, hi, -t], [a, hi, -t]], [0, -1, 0], (q) => [q[0], q[2]]);
       const base: [P3, P3, P3, P3] = [[a, lo, 0], [b, lo, 0], [b, lo, -t], [a, lo, -t]];
-      if (lo > 0.001) reveal.quad(base, [0, 1, 0], (q) => [q[0], q[2]]);
+      if (lo > 0.001) under.quad([[a, lo, zu], [b, lo, zu], base[2], base[3]], [0, 1, 0], (q) => [q[0], q[2]]);
       else {
         // Boden läuft in der Laibung weiter, mit durchgehendem Muster.
         const w = (q: P3) => add(add(f.start, mul(f.dir, q[0])), mul(f.inward, q[2]));
@@ -111,6 +125,7 @@ async function buildRoom(p: Project, room: Room, out: BuiltScene): Promise<THREE
     }
     mesh(g, inner, wallMats[i], { ...data, part: 'wall' });
     mesh(g, reveal, wallMats[i], { ...data, part: 'wall' });
+    if (lowerMats[i]) mesh(g, low, lowerMats[i]!, { ...data, part: 'wall' });
     mesh(g, outside, facade(), { ...data, part: 'wall' });
     mesh(g, cap, sectionCut(), { ...data, part: 'wall' });
     mesh(g, sill, floorMat, { room: room.id, part: 'floor' });
@@ -139,33 +154,59 @@ function polygon(f: Faces, pts: Vec2[], h: (p: Vec2) => number, n: P3) {
   for (const [a, b, c] of tris) f.tri(toWorld(pts[a], h(pts[a])), toWorld(pts[b], h(pts[b])), toWorld(pts[c], h(pts[c])), n, pts[a], pts[b], pts[c]);
 }
 
-/** Wandfläche als senkrechte Streifen, aus denen die Öffnungen ausgespart sind. */
-function wallFace(f: Faces, s0: number, s1: number, z: number, nz: 1 | -1, top: [number, number][], holes: WallHole[]) {
-  const cuts = [...new Set([s0, s1, ...top.map((t) => t[0]), ...holes.flatMap((h) => [h.from, h.to])])].filter((s) => s >= s0 - 1e-9 && s <= s1 + 1e-9).sort((a, b) => a - b);
+/** Wandfläche als senkrechte Streifen, aus denen die Öffnungen ausgespart sind. Sie beginnt in der Höhe from. */
+function wallFace(f: Faces, s0: number, s1: number, z: number, nz: 1 | -1, top: [number, number][], holes: Pick<WallHole, 'from' | 'to' | 'bottom' | 'top'>[], from = 0) {
+  const cuts = [...new Set([s0, s1, ...(from ? capTop(top, from) : top).map((t) => t[0]), ...holes.flatMap((h) => [h.from, h.to])])].filter((s) => s >= s0 - 1e-9 && s <= s1 + 1e-9).sort((a, b) => a - b);
   for (let i = 0; i + 1 < cuts.length; i++) {
     const a = cuts[i], b = cuts[i + 1], m = (a + b) / 2;
     if (b - a < 1e-6) continue;
     const inside = holes.filter((h) => m > h.from && m < h.to).sort((x, y) => x.bottom - y.bottom), ha = heightOnTop(top, a), hb = heightOnTop(top, b);
-    let y = 0;
+    let ya = Math.min(from, ha), yb = Math.min(from, hb);
     const put = (ya: number, yb: number, ta: number, tb: number) => {
       if (Math.max(ta - ya, tb - yb) > 1e-6) f.quad([[a, ya, z], [b, yb, z], [b, tb, z], [a, ta, z]], [0, 0, nz], (q) => [q[0], q[1]]);
     };
-    for (const h of inside) { put(y, y, h.bottom, h.bottom); y = h.top; }
-    put(y, y, ha, hb);
+    for (const h of inside) {
+      if (h.bottom > Math.max(ya, yb)) put(ya, yb, h.bottom, h.bottom);
+      ya = Math.max(ya, h.top); yb = Math.max(yb, h.top);
+    }
+    put(ya, yb, ha, hb);
   }
 }
 
-function skirting(g: THREE.Group, room: Room, i: number, holes: WallHole[], spec: { height: number; color: string }, data: object) {
-  const n = room.points.length, f = wallFrame(room, i), d = 0.014, c = 0.004, h = spec.height;
-  /** Verschiebung der Stirnkante je Meter Tiefe, damit die Leisten in der Ecke auf Gehrung stoßen. */
-  const miter = (other: { dir: Vec2; inward: Vec2 }) => {
-    const k = cross(other.dir, f.dir);
-    if (Math.abs(k) < 0.05) return 0;
-    // Schnitt der um 1 nach innen versetzten Wandlinien.
-    const q = sub(f.inward, other.inward);
-    return cross(q, other.dir) / k;
+/** Unterer Teil einer geteilten Wand: ein Belag, der um depth vor der Wand steht und oben mit einer Kante abschließt. */
+function lowerFace(f: Faces, room: Room, i: number, top: [number, number][], holes: WallHole[], height: number, depth: number) {
+  const L = wallFrame(room, i).length, back = capTop(top, height), edge = capTop(wallTop(room, i, depth), height), cut = holes.filter((h) => h.bottom < height).map(({ from, to, bottom, top: t }) => ({ from, to, bottom, top: Math.min(t, height) }));
+  // An vorspringenden Ecken reicht der Belag bis zu dem der Nachbarwand, in Innenecken stößt er an sie.
+  const [m0, m1] = miters(room, i), s0 = Math.min(0, m0 * depth), s1 = L + Math.max(0, m1 * depth);
+  wallFace(f, s0, s1, depth, 1, edge, cut);
+  if (!depth) return;
+  const uv = (q: P3): [number, number] => [q[0], q[1] - q[2]], close = (at: number, s: number) => {
+    const h = heightOnTop(back, at), l = Math.hypot(depth, s - at), n: P3 = [(s < at ? -depth : depth) / l, 0, -Math.abs(s - at) / l];
+    f.quad([[at, 0, 0], [s, 0, depth], [s, h, depth], [at, h, 0]], n, uv);
   };
-  const m0 = miter(wallFrame(room, (i - 1 + n) % n)), m1 = miter(wallFrame(room, (i + 1) % n));
+  if (s0 < 0) close(0, s0);
+  if (s1 > L) close(L, s1);
+  const cuts = [...new Set([0, L, ...[...back, ...edge].map((e) => e[0]), ...cut.flatMap((h) => [h.from, h.to])])].filter((s) => s >= 0 && s <= L).sort((a, b) => a - b);
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const a = cuts[k], b = cuts[k + 1], m = (a + b) / 2;
+    // An der Decke endet der Belag bündig, in einer Öffnung an ihrer Laibung. Nur eine Schräge über dieser Wand steigt noch bis zu seiner Vorderkante.
+    if ((heightOnTop(top, m) <= height + 1e-6 && heightOnTop(edge, m) - heightOnTop(back, m) < 1e-6) || cut.some((h) => m > h.from && m < h.to && h.top >= height)) continue;
+    f.quad([[a, heightOnTop(back, a), 0], [b, heightOnTop(back, b), 0], [b === L ? s1 : b, heightOnTop(edge, b), depth], [a === 0 ? s0 : a, heightOnTop(edge, a), depth]], [0, 1, 0], uv);
+  }
+}
+
+/** Verschiebung beider Enden einer Wand je Meter Tiefe, damit Bauteile davor in den Ecken auf Gehrung stoßen. */
+function miters(room: Room, i: number): [number, number] {
+  const n = room.points.length, f = wallFrame(room, i);
+  return [(i - 1 + n) % n, (i + 1) % n].map((j) => {
+    const other = wallFrame(room, j), k = cross(other.dir, f.dir);
+    // Schnitt der um 1 nach innen versetzten Wandlinien.
+    return Math.abs(k) < 0.05 ? 0 : cross(sub(f.inward, other.inward), other.dir) / k;
+  }) as [number, number];
+}
+
+function skirting(g: THREE.Group, room: Room, i: number, holes: WallHole[], spec: { height: number; color: string }, data: object) {
+  const f = wallFrame(room, i), d = 0.014, c = 0.004, h = spec.height, [m0, m1] = miters(room, i);
   const blocks = holes.filter((x) => x.bottom < h).map((x) => { const e = x.opening.type === 'door' ? CASING : 0; return [x.from - e, x.to + e]; });
   const runs: { a: number; b: number; ma: number; mb: number }[] = [];
   let s = 0, open = true;

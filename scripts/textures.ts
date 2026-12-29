@@ -1,5 +1,6 @@
 /**
  * Erzeugt alle Oberflächen (Farbe, Normalen, Rauheit) kachelbar in public/textures.
+ * Ausnahme sind Fliesen: Ihr Format ist einstellbar, src/render/tileTexture.ts berechnet sie im Browser.
  * Höhen sind in Metern angegeben, damit das Relief dem realen Maßstab entspricht.
  */
 import fs from 'node:fs/promises';
@@ -148,38 +149,73 @@ const herringbone: Shader = (x, y, o) => {
   joint(Math.min(v, STAVE - v, u, RATIO * STAVE - u), 0.0011, 0.0004, o, 0.35);
 };
 
-/** Fliese mit Fuge. Leichte Verkippung je Fliese macht Spiegelungen natürlich. */
-function tile(x: number, y: number, w: number, h: number, grout: number, offset: number, periodX: number, o: Px, bevel: number, body: (id: number, u: number, v: number) => void) {
-  const row = Math.floor(y / h), sx = mod(x - (row % 2) * offset, periodX), col = Math.floor(sx / w), u = sx - col * w, v = y - row * h, id = row * 53 + col * 11 + 5;
-  const d = Math.min(u, w - u, v, h - v) - grout / 2;
-  if (d < 0) {
-    const n = noise(x * 700, y * 700, 0, 0, 3);
-    o.r = o.g = o.b = 0.5 + n * 0.04;
-    o.h = -bevel * 0.7 + n * 0.00004;
-    o.rough = 1.15;
-    return;
+const BOARD = 0.1;
+/** Profilholz mit Nut und Feder, Bretter senkrecht. */
+const boards = (painted: boolean): Shader => (x, y, o) => {
+  const col = Math.floor(x / BOARD), u = x - col * BOARD, d = Math.min(u, BOARD - u);
+  if (painted) { const k = 1.2, n = noise((x / k) * 500, (y / k) * 40, 500, 40, 100); o.r = o.g = o.b = 0.96 + n * 0.012; o.h = n * 0.00002; o.rough = 0.8 + n * 0.03; }
+  else {
+    // Am oberen Rand in den Anfang übergehen, damit die Kachel nahtlos ist.
+    const T = 2.4, blend = 0.3, q: Px = { r: 1, g: 1, b: 1, h: 0, rough: 0.8 };
+    wood(y, u - BOARD / 2, col * 41 + 907, o);
+    if (y > T - blend) {
+      const t = smooth(T - blend, T, y);
+      wood(y - T, u - BOARD / 2, col * 41 + 907, q);
+      for (const c of ['r', 'g', 'b', 'h', 'rough'] as const) o[c] = lerp(o[c], q[c], t);
+    }
+    // Fichte ist gleichmäßiger als Eiche.
+    for (const c of ['r', 'g', 'b'] as const) o[c] = lerp(0.86, o[c], 0.6);
   }
-  body(id, u, v);
-  o.h += (hash(id, 1) - 0.5) * 0.0025 * (u - w / 2) + (hash(id, 2) - 0.5) * 0.0025 * (v - h / 2);
-  if (d < bevel) o.h -= bevel * 0.7 * (1 - Math.sqrt(1 - (1 - d / bevel) ** 2));
-}
+  // Fase zur Fuge und die Fuge selbst, 4 mm breit.
+  const chamfer = 1 - smooth(0.002, 0.007, d);
+  o.h -= chamfer * 0.0035;
+  if (d < 0.002) { o.h -= 0.003; const k = painted ? 0.55 : 0.35; o.r *= k; o.g *= k; o.b *= k; }
+};
 
-const tile60: Shader = (x, y, o) =>
-  tile(x, y, 0.6, 0.6, 0.003, 0, 1.2, o, 0.0012, (id, u, v) => {
-    const a = hash(id, 3) * 50, cloud = fbm(u * 4 + a, v * 4 + a, 0, 5, 20), speck = noise(u * 420 + a, v * 420, 0, 0, 25), vein = 1 - Math.abs(noise(u * 3 + a + cloud, v * 5 + cloud * 1.5, 0, 0, 26));
-    const t = 0.86 + cloud * 0.2 + speck * 0.05 + smooth(0.93, 1, vein) * 0.05 + (hash(id, 4) - 0.5) * 0.05;
-    o.r = t * 1.008; o.g = t; o.b = t * 0.985;
-    o.rough = 0.8 + cloud * 0.12 + speck * 0.05;
-    o.h = speck * 0.000015 + cloud * 0.00008;
-  });
+const STRIP = 0.066, STRIP_L = 0.4;
+/** Schiffsboden: drei Stabreihen je Diele, die Dielen dazwischen mit sichtbarer Fuge. */
+const strip: Shader = (x, y, o) => {
+  const T = 2.4, w = T / 36, row = Math.floor(y / w), v = y - row * w, sx = mod(x - Math.floor(hash(row, 78) * 12) * (STRIP_L / 4), T), col = Math.floor(sx / STRIP_L), u = sx - col * STRIP_L;
+  wood(u, (v - w / 2) * (STRIP / w), row * 29 + col * 13 + 1201, o);
+  joint(Math.min(v, w - v, u, STRIP_L - u), 0.0006, 0.0001, o, 0.6);
+  joint(row % 3 === 0 ? v : row % 3 === 2 ? w - v : 1, 0.0013, 0.0006, o, 0.3);
+};
 
-const metro: Shader = (x, y, o) =>
-  tile(x, y, 0.2, 0.1, 0.002, 0.1, 1.2, o, 0.0016, (id, u, v) => {
-    const t = 0.97 + (hash(id, 3) - 0.5) * 0.04, a = hash(id, 4) * 40;
-    o.r = o.g = o.b = t;
-    o.rough = 0.7;
-    o.h = noise(u * 22 + a, v * 22, 0, 0, 30) * 0.00006;
-  });
+/** Terrazzo: Splitter als Voronoi-Zellen verschiedener Größe in Zementgrund. */
+const CHIPS = [[0.72, 0.68, 0.62], [0.95, 0.94, 0.91], [0.42, 0.4, 0.38], [0.66, 0.5, 0.4], [0.88, 0.8, 0.68], [0.55, 0.57, 0.56]];
+const terrazzo: Shader = (x, y, o) => {
+  const T = 1.2, base = fbm((x / T) * 40, (y / T) * 40, 40, 3, 110);
+  o.r = o.g = o.b = 0.8 + base * 0.04; o.rough = 0.85;
+  for (const [cells, share, seed] of [[50, 0.55, 1], [120, 0.5, 2], [300, 0.45, 3]] as const) {
+    const px = (x / T) * cells, py = (y / T) * cells, i = Math.floor(px), j = Math.floor(py);
+    let d1 = 9, d2 = 9, id = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const gx = mod(i + a, cells), gy = mod(j + b, cells), d = Math.hypot(i + a + 0.15 + 0.7 * hash(gx, gy, seed) - px, j + b + 0.15 + 0.7 * hash(gx, gy, seed + 10) - py);
+      if (d < d1) { d2 = d1; d1 = d; id = gy * cells + gx; } else if (d < d2) d2 = d;
+    }
+    if (hash(id, 5, seed) > share) continue;
+    const c = CHIPS[Math.floor(hash(id, 6, seed) * CHIPS.length)], t = smooth(0.16, 0.22, d2 - d1), k = 0.9 + hash(id, 7, seed) * 0.2 + base * 0.08;
+    o.r = lerp(o.r, c[0] * k, t); o.g = lerp(o.g, c[1] * k, t); o.b = lerp(o.b, c[2] * k, t);
+    o.rough = lerp(o.rough, 0.75, t);
+    if (t > 0.5) break;
+  }
+};
+
+const linoleum: Shader = (x, y, o) => {
+  // Kurze Schlieren längs der Bahn, in zwei Größen.
+  const k = 1.6, a = noise((x / k) * 24, (y / k) * 110, 24, 110, 120), b = noise((x / k) * 60, (y / k) * 260, 60, 260, 121), c = noise((x / k) * 640, (y / k) * 640, 640, 640, 122);
+  const t = 0.9 + a * 0.1 + b * 0.09 + c * 0.03;
+  o.r = t * (1 + b * 0.02); o.g = t; o.b = t * (1 - b * 0.02);
+  o.h = c * 0.00003;
+  o.rough = 0.8 + a * 0.03;
+};
+
+const plasterFine: Shader = (x, y, o) => {
+  const k = 1.6, a = noise((x / k) * 1000, (y / k) * 1000, 1000, 1000, 130), b = noise((x / k) * 420, (y / k) * 420, 420, 420, 131), c = fbm((x / k) * 5, (y / k) * 5, 5, 5, 132), s = noise((x / k) * 18, (y / k) * 30, 18, 30, 133);
+  o.h = a * 0.00012 + b * 0.00014 + s * 0.0004;
+  o.r = o.g = o.b = 0.95 + c * 0.07 + a * 0.02;
+  o.rough = 0.8;
+};
 
 const brickBody = (x: number, y: number, o: Px, painted: boolean) => {
   const H = 1 / 12, W = 0.25, G = 0.01, row = Math.floor(y / H), sx = mod(x - (row % 2) * (W / 2), 1), col = Math.floor(sx / W), id = row * 17 + col * 5 + 1;
@@ -248,8 +284,12 @@ const jobs: [string, () => Promise<void>][] = [
   ['concrete', () => bake('concrete', 2048, 2.4, concrete, { relief: stamps(900, 2.4, [0.0012, 0.006], [-0.0012, -0.0004], 0.4, 91) })],
   ['brick', () => bake('brick', 2048, 1, (x, y, o) => brickBody(x, y, o, false), { absolute: true })],
   ['brick-painted', () => bake('brick-painted', 2048, 1, (x, y, o) => brickBody(x, y, o, true))],
-  ['tile-metro', () => bake('tile-metro', 2048, 1.2, metro)],
-  ['tile-60', () => bake('tile-60', 2048, 1.2, tile60)],
+  ['plaster-fine', () => bake('plaster-fine', 2048, 1.6, plasterFine)],
+  ['boards', () => bake('boards', 2048, 2.4, boards(false))],
+  ['boards-painted', () => bake('boards-painted', 1024, 1.2, boards(true))],
+  ['strip', () => bake('strip', 2048, 2.4, strip)],
+  ['terrazzo', () => bake('terrazzo', 2048, 1.2, terrazzo)],
+  ['linoleum', () => bake('linoleum', 2048, 1.6, linoleum)],
   ['planks', () => bake('planks', 4096, 4.8, planks)],
   ['veneer', () => bake('veneer', 4096, SHEET * SHEETS, veneer)],
   ['herringbone', () => bake('herringbone', 2048, 2.4, herringbone)],
@@ -260,7 +300,7 @@ const selected = jobs.filter(([name]) => !only.length || only.includes(name));
 if (selected.length === 1) await selected[0][1]();
 else {
   // Eine Textur je Prozess, ohne den Rechner vollständig auszulasten. Die aufwendigsten zuerst.
-  const heavy = ['planks', 'veneer', 'concrete', 'herringbone', 'brick', 'brick-painted', 'tile-60'];
+  const heavy = ['planks', 'veneer', 'concrete', 'herringbone', 'brick', 'brick-painted', 'strip', 'boards', 'terrazzo'];
   const queue = selected.map(([name]) => name).sort((a, b) => Number(heavy.includes(b)) - Number(heavy.includes(a)) || heavy.indexOf(a) - heavy.indexOf(b));
   const worker = async () => {
     for (let name = queue.shift(); name; name = queue.shift()) {

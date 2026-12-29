@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu';
 import type { Finish } from '../../shared/model.ts';
 import { MATERIAL_BY_ID, ROUGHNESS_MEAN, TEXTURE_MEAN, VENEER, type MaterialDef } from '../../shared/materials.ts';
+import { tilesOf } from '../../shared/tiles.ts';
+import type { TileMaps, TileRequest } from './tileTexture.ts';
 
 const loader = new THREE.TextureLoader();
 const sources = new Map<string, Promise<THREE.Texture>>();
@@ -22,22 +24,52 @@ function load(file: string, srgb: boolean): Promise<THREE.Texture> {
   return p;
 }
 
+const tileJobs = new Map<number, { done: (m: TileMaps) => void; failed: (e: Error) => void }>();
+let tileWorker: Worker | null = null, tileId = 0;
+
+function tileMaps(request: TileRequest): Promise<TileMaps> {
+  if (!tileWorker) {
+    tileWorker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
+    tileWorker.onmessage = (e: MessageEvent<{ id: number; maps: TileMaps }>) => { tileJobs.get(e.data.id)?.done(e.data.maps); tileJobs.delete(e.data.id); };
+    tileWorker.onerror = () => {
+      for (const j of tileJobs.values()) j.failed(new Error('Die Fliesen ließen sich nicht berechnen.'));
+      tileJobs.clear();
+      tileWorker?.terminate();
+      tileWorker = null;
+    };
+  }
+  const worker = tileWorker, id = ++tileId;
+  return new Promise((done, failed) => { tileJobs.set(id, { done, failed }); worker.postMessage({ id, ...request }); });
+}
+
 const cache = new Map<string, Promise<THREE.MeshPhysicalMaterial>>();
+/** So viele Fliesenbeläge behalten ihre Texturen im Grafikspeicher. */
+const KEEP_TILES = 6;
 
 /** Material für eine Oberfläche. UV-Koordinaten der Geometrie sind Meter. */
 export function surfaceMaterial(f: Finish): Promise<THREE.MeshPhysicalMaterial> {
-  const key = JSON.stringify([f.material, f.color ?? '', f.rotation ?? 0]);
+  const tiles = tilesOf(f), key = `${tiles ? 'tiles' : ''}${JSON.stringify([f.material, f.color ?? '', f.rotation ?? 0, tiles])}`;
   let p = cache.get(key);
   if (!p) {
     p = build(f);
     p.catch(() => cache.delete(key));
-    cache.set(key, p);
+  } else cache.delete(key);
+  // Zuletzt benutzte stehen hinten.
+  cache.set(key, p);
+  if (tiles) {
+    const old = [...cache.keys()].filter((k) => k.startsWith('tiles')).slice(0, -KEEP_TILES);
+    for (const k of old) {
+      // Ist der Belag doch noch zu sehen, lädt Three.js seine Texturen von selbst wieder hoch.
+      cache.get(k)!.then((m) => { for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.dispose(); }, () => {});
+      cache.delete(k);
+    }
   }
   return p;
 }
 
 async function build(f: Finish): Promise<THREE.MeshPhysicalMaterial> {
   const def = MATERIAL_BY_ID.get(f.material) ?? MATERIAL_BY_ID.get('paint')!;
+  if (def.tiles) return buildTiles(f, def);
   const tintable = def.tintable !== false;
   const m = new THREE.MeshPhysicalMaterial({ roughness: def.roughness, color: tintable ? (f.color ?? def.color) : '#ffffff' });
   // Kein Baustoff reflektiert mehr als etwa 85 %; reines Weiß würde Räume ausgewaschen wirken lassen.
@@ -47,6 +79,24 @@ async function build(f: Finish): Promise<THREE.MeshPhysicalMaterial> {
   await applyTextures(m, def, f.rotation);
   m.shadowSide = THREE.DoubleSide;
   return m;
+}
+
+async function buildTiles(f: Finish, def: MaterialDef): Promise<THREE.MeshPhysicalMaterial> {
+  const maps = await tileMaps({ tiles: tilesOf(f)!, look: def.look ?? 'plain', color: f.color ?? def.color });
+  const make = (data: Uint8Array<ArrayBuffer>, srgb: boolean) => {
+    const t = new THREE.DataTexture(data, ...maps.size, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = 16;
+    t.repeat.set(1 / maps.span[0], 1 / maps.span[1]);
+    t.rotation = ((f.rotation ?? 0) * Math.PI) / 180;
+    t.needsUpdate = true;
+    return t;
+  };
+  return new THREE.MeshPhysicalMaterial({ map: make(maps.color, true), normalMap: make(maps.normal, false), roughnessMap: make(maps.rough, false), roughness: 1, shadowSide: THREE.DoubleSide });
 }
 
 async function applyTextures(m: THREE.MeshPhysicalMaterial, def: MaterialDef, rotation = 0) {

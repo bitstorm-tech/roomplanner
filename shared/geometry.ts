@@ -143,15 +143,15 @@ export function ceilingHeightAt(room: Room, p: Vec2): number {
   return h;
 }
 
-/** Oberkante der Wand als Linienzug [s, Höhe], s = Abstand vom linken Wandende. */
-export function wallTop(room: Room, index: number): [number, number][] {
-  const f = wallFrame(room, index);
+/** Oberkante der Wand als Linienzug [s, Höhe], s = Abstand vom linken Wandende. depth misst sie so weit vor der Wand. */
+export function wallTop(room: Room, index: number, depth = 0): [number, number][] {
+  const f = wallFrame(room, index), start = add(f.start, mul(f.inward, depth));
   const planes: [number, number][] = [[room.height, 0]];
   for (const s of room.slopes) {
     const i = wallIndex(room, s.wall);
     if (i < 0) continue;
     const g = wallFrame(room, i), k = Math.tan((s.angle * Math.PI) / 180);
-    planes.push([s.kneeHeight + k * dot(sub(f.start, g.start), g.inward), k * dot(f.dir, g.inward)]);
+    planes.push([s.kneeHeight + k * dot(sub(start, g.start), g.inward), k * dot(f.dir, g.inward)]);
   }
   const at = (s: number) => Math.min(...planes.map(([a, b]) => a + b * s));
   const cuts = [0, f.length];
@@ -171,6 +171,19 @@ export function heightOnTop(top: [number, number][], s: number): number {
       return h0 + ((h1 - h0) * (s - s0)) / (s1 - s0 || 1);
     }
   return top[top.length - 1][1];
+}
+
+/** Oberkante eines Belags, der höchstens bis height reicht und unter Schrägen an der Decke endet. */
+export function capTop(top: [number, number][], height: number): [number, number][] {
+  const out: [number, number][] = [];
+  top.forEach(([s, h], i) => {
+    if (i) {
+      const [s0, h0] = top[i - 1];
+      if ((h0 - height) * (h - height) < -1e-12) out.push([s0 + ((s - s0) * (height - h0)) / (h - h0), height]);
+    }
+    out.push([s, Math.min(h, height)]);
+  });
+  return out;
 }
 
 export interface Neighbor {

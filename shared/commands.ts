@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import type { AssetLookup } from './assets.ts';
-import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall } from './model.ts';
+import type { Finish, Furniture, Marker, Opening, Project, Room, Vec2, Wall, WallFinish } from './model.ts';
 import { changeModel, furnitureWarnings, keepFurniture, placeAtWall, PROJECTION, SKIRTING_DEPTH, turn, wallBehind } from './furniture.ts';
 import { furnitureSpot, inRoom, keepMarkers, markerNumber, markerWarnings, nearestWall, TOUCH } from './markers.ts';
 import { MATERIAL_BY_ID, type SurfaceKind } from './materials.ts';
+import { tilesOf } from './tiles.ts';
 import { fitScan, matchOpenings, moveCamera, PHOTO_FILE, PHOTO_LIMIT, placeCamera, placeHoles, placeOpenings, type Scan } from './scan.ts';
 import {
   add, bounds, ceilingHeightAt, distanceToSegment, dot, EPS, heightOnTop, len, mul, neighborsOf, polygonsOverlap, round, selfIntersects, signedArea, sub, wallFrame, wallHoles, wallTop,
@@ -30,7 +31,25 @@ const openingRef = z.string().describe('ID der Öffnung, z. B. "wohnzimmer.windo
 const finish = z.strictObject({
   material: z.string().describe('Material-ID aus list_materials.'),
   color: color.optional(),
-  rotation: z.number().min(-360).max(360).optional().describe('Drehung des Musters in Grad, z. B. Verlegerichtung der Dielen.'),
+  rotation: z.number().min(-360).max(360).optional().describe('Drehung des Musters in Grad, z. B. Verlegerichtung der Dielen oder 45 für diagonal verlegte Fliesen.'),
+  tiles: z
+    .strictObject({
+      width: meters(0.01, 3, 'Breite einer Fliese ohne Fuge.'),
+      height: meters(0.01, 3, 'Höhe einer Fliese ohne Fuge, auf dem Boden ihre Länge in y-Richtung.'),
+      joint: meters(0, 0.03, 'Fugenbreite, z. B. 0.002.'),
+      jointColor: color.describe('Fugenfarbe als Hexwert.'),
+      bond: z.enum(['grid', 'half', 'third']).describe('grid = Kreuzfuge, half = Halbverband, third = Drittelverband.'),
+      gloss: z.enum(['matt', 'satin', 'gloss']).describe('matt, seidenmatt oder glänzend.'),
+    })
+    .partial()
+    .optional()
+    .describe('Nur bei Fliesen (list_materials nennt dort tiles): Format und Verlegung. Was fehlt, gibt das Material vor.'),
+});
+const wallFinish = finish.extend({
+  lower: finish
+    .extend({ height: meters(0.05, 20, 'Höhe über dem Boden, bis zu der dieser Teil reicht.') })
+    .optional()
+    .describe('Teilt die Wand: eigene Oberfläche vom Boden bis height, z. B. Fliesen bis 1.2. Darüber gilt die übrige Angabe. Ohne lower ist die Wand ungeteilt.'),
 });
 const thickness = meters(0.03, 1, 'Wanddicke.');
 const slope = z.strictObject({
@@ -193,6 +212,14 @@ function checkFinish(f: Finish, kind: SurfaceKind): Finish {
   const valid = [...MATERIAL_BY_ID.values()].filter((m) => m.kinds.includes(kind)).map((m) => m.id).join(', ');
   if (!def) throw new CommandError('material_not_found', `Material "${f.material}" gibt es nicht.`, `Für diese Fläche möglich: ${valid}`);
   if (!def.kinds.includes(kind)) throw new CommandError('material_wrong_surface', `Material "${f.material}" passt nicht auf diese Fläche (${kind}).`, `Möglich: ${valid}`);
+  const tiles = tilesOf(f);
+  if (f.tiles && !tiles) throw new CommandError('tiles_not_supported', `"${f.material}" besteht nicht aus Fliesen.`, `tiles gilt für: ${[...MATERIAL_BY_ID.values()].filter((m) => m.tiles && m.kinds.includes(kind)).map((m) => m.id).join(', ')}`);
+  return f;
+}
+
+function checkWallFinish(f: WallFinish): WallFinish {
+  checkFinish(f, 'wall');
+  if (f.lower) checkFinish(f.lower, 'wall');
   return f;
 }
 
@@ -433,7 +460,7 @@ function insertVertices(room: Room, index: number, at: { s: number; out: number 
   const fresh: Wall[] = [];
   for (let i = 0; i < pts.length; i++) {
     const w: Wall = { id: nextId({ ...room, walls: [...room.walls, ...fresh] }, 'w'), thickness: wall.thickness };
-    if (wall.finish) w.finish = { ...wall.finish };
+    if (wall.finish) w.finish = structuredClone(wall.finish);
     fresh.push(w);
   }
   room.points.splice(index + 1, 0, ...pts);
@@ -474,7 +501,7 @@ export const COMMANDS: Command[] = [
       wallThickness: thickness.default(0.115).describe('Wanddicke in Metern. Üblich: 0.115 Innenwand, 0.24 bis 0.365 Außenwand. Einzelne Wände mit update_wall ändern.'),
       slopes: z.array(slope).max(8).default([]).describe('Dachschrägen, z. B. [{"wall":"w1","kneeHeight":1.0,"angle":45}].'),
       floor: finish.optional(),
-      wallFinish: finish.optional(),
+      wallFinish: wallFinish.optional(),
       ceiling: finish.optional(),
       skirting: skirting.optional(),
     }),
@@ -519,7 +546,7 @@ export const COMMANDS: Command[] = [
         furniture: [],
         markers: [],
         floor: checkFinish(a.floor ?? { material: 'oak-planks' }, 'floor'),
-        wallFinish: checkFinish(a.wallFinish ?? { material: 'paint' }, 'wall'),
+        wallFinish: checkWallFinish(a.wallFinish ?? { material: 'paint' }),
         ceiling: checkFinish(a.ceiling ?? { material: 'paint', color: '#f7f6f3' }, 'ceiling'),
         skirting: a.skirting === undefined ? { height: 0.06, color: '#f3f2ee' } : a.skirting,
         lamp: { on: false, lumens: 1500, kelvin: 2900 },
@@ -645,7 +672,7 @@ export const COMMANDS: Command[] = [
       height: meters(1, 20, 'Lichte Raumhöhe.').optional(),
       slopes: z.array(slope).max(8).optional().describe('Ersetzt alle Dachschrägen. Leere Liste = flache Decke.'),
       floor: finish.optional(),
-      wallFinish: finish.optional().describe('Oberfläche aller Wände ohne eigene Oberfläche.'),
+      wallFinish: wallFinish.optional().describe('Oberfläche aller Wände ohne eigene Oberfläche. Ersetzt die bisherige vollständig, auch einen unteren Teil (lower).'),
       ceiling: finish.optional(),
       skirting: skirting.optional(),
       moveTo: vec2.optional().describe('Neue Position der südwestlichen Ecke des umschließenden Rechtecks.'),
@@ -658,7 +685,7 @@ export const COMMANDS: Command[] = [
       if (a.height) room.height = a.height;
       if (a.slopes) room.slopes = a.slopes.map((s) => ({ ...s, wall: localWall(room, s.wall) }));
       if (a.floor) room.floor = checkFinish(a.floor, 'floor');
-      if (a.wallFinish) room.wallFinish = checkFinish(a.wallFinish, 'wall');
+      if (a.wallFinish) room.wallFinish = checkWallFinish(a.wallFinish);
       if (a.ceiling) room.ceiling = checkFinish(a.ceiling, 'ceiling');
       if (a.skirting !== undefined) room.skirting = a.skirting;
       if (a.rotate) {
@@ -699,13 +726,13 @@ export const COMMANDS: Command[] = [
     name: 'update_wall',
     title: 'Wand ändern',
     description:
-      'Ändert eine Wand. length setzt die Innenlänge und verschiebt dafür die im Uhrzeigersinn folgende Wand. move verschiebt die Wand parallel nach außen (positiv, Raum wird größer) oder innen (negativ). finish setzt eine eigene Oberfläche, z. B. für eine Akzentwand.',
+      'Ändert eine Wand. length setzt die Innenlänge und verschiebt dafür die im Uhrzeigersinn folgende Wand. move verschiebt die Wand parallel nach außen (positiv, Raum wird größer) oder innen (negativ). finish setzt eine eigene Oberfläche, z. B. für eine Akzentwand oder Fliesen nur an dieser Wand; mit lower reichen sie bis zu einer Höhe.',
     input: z.strictObject({
       wall: wallRef,
       length: meters(0.05, 100, 'Neue Innenlänge.').optional(),
       move: z.number().min(-50).max(50).optional().describe('Parallelverschiebung in Metern, positiv = nach außen.'),
       thickness: thickness.optional(),
-      finish: finish.nullable().optional().describe('Eigene Oberfläche. null = wieder wie der Raum.'),
+      finish: wallFinish.nullable().optional().describe('Eigene Oberfläche. Sie ersetzt die des Raums vollständig: Ein unterer Teil (lower) muss hier wieder mit angegeben werden. null = wieder wie der Raum.'),
     }),
     run(ctx, a) {
       const { room, wall, index } = getWall(ctx.project, a.wall), n = room.points.length;
@@ -726,7 +753,7 @@ export const COMMANDS: Command[] = [
       }
       if (a.thickness !== undefined) wall.thickness = a.thickness;
       if (a.finish === null) delete wall.finish;
-      else if (a.finish) wall.finish = checkFinish(a.finish, 'wall');
+      else if (a.finish) wall.finish = checkWallFinish(a.finish);
       ctx.changed.add(room.id).add(wall.id);
     },
   }),
@@ -767,7 +794,7 @@ export const COMMANDS: Command[] = [
         const p0 = add(f.start, mul(f.dir, a.offset)).map((v) => round(v, 4)) as Vec2;
         const p1 = add(p0, mul(f.inward, a.depth)).map((v) => round(v, 4)) as Vec2;
         const fresh: Wall[] = [];
-        for (let i = 0; i < 2; i++) fresh.push({ id: nextId({ ...room, walls: [...room.walls, ...fresh] }, 'w'), thickness: wall.thickness, ...(wall.finish ? { finish: { ...wall.finish } } : {}) });
+        for (let i = 0; i < 2; i++) fresh.push({ id: nextId({ ...room, walls: [...room.walls, ...fresh] }, 'w'), thickness: wall.thickness, ...(wall.finish ? { finish: structuredClone(wall.finish) } : {}) });
         room.points.splice(index + 1, 0, p0, p1);
         room.walls.splice(index + 1, 0, ...fresh);
         ctx.notes.push(`Neue Wände: ${fresh.map((w) => w.id).join(', ')}.`);

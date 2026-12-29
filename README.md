@@ -82,6 +82,15 @@ Der Pfeil einer Maßlinie zeigt auf das Ende, das sich bewegt. Bei Längen quer 
 
 **Nackter Raum (N)** blendet alle Möbel aus und wieder ein, auch mit der Taste `N` beim Umsehen: in der 3D-Ansicht, im Grundriss und auf Fotos, samt ihrem Schatten. Gelöscht wird dabei nichts. Türen, Fenster, Vorwände, Deckenlampe und Markierungen bleiben sichtbar. Wer ein Möbel in der Liste wählt oder neu aufstellt, blendet alle wieder ein. Agenten rendern mit `render_view` und `furniture: false` ohne Möbel, unabhängig vom Schalter in der App.
 
+## Oberflächen
+
+Boden, Wände und Decke haben je ein Material, einzelne Wände auf Wunsch ein eigenes. Farben sind meist frei wählbar.
+
+- **Geteilte Wand:** Unter **Aufteilung** „unten anders“ wählen und die Höhe eintragen, z. B. Fliesen bis 1,20 m und darüber Farbe. Das geht für alle Wände des Raums oder nur für eine. Fliesen und Profilholz stehen dabei 9 mm vor der Wand, an den Raummaßen ändert das nichts.
+- **Fliesen:** Breite, Höhe, Verband, Fugenbreite, Fugenfarbe, Glanz und Verlegerichtung sind einstellbar. Das Muster beginnt an der Wand unten links mit einer ganzen Fliese, auf dem Boden am Nullpunkt des Grundrisses.
+
+Agenten finden die Auswahl in `list_materials` und setzen sie mit `update_room` und `update_wall`: `lower` teilt eine Wand, `tiles` stellt Fliesen ein.
+
 ## Räume mit dem iPhone scannen
 
 Die App [Raumscan](ios/README.md) erfasst einen Raum mit dem LiDAR eines iPhone Pro, macht dabei Fotos der Oberflächen, rechnet nachgemessene Lasermaße ein und gibt alles in einer Datei `*.raumscan` aus. Ältere Dateien `*.raumscan.json` funktionieren weiterhin.

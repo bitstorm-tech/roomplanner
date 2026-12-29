@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import type { Finish, Furniture, Marker, Opening, Project, Room } from '../../shared/model.ts';
+import type { Finish, Furniture, Marker, Opening, Project, Room, Tiles, WallFinish } from '../../shared/model.ts';
 import { MATERIAL_BY_ID, MATERIALS, type SurfaceKind } from '../../shared/materials.ts';
+import { tilesOf } from '../../shared/tiles.ts';
 import { getFurniture, getMarker, getOpening, getWall } from '../../shared/commands.ts';
 import { formatM } from '../../shared/floorplan.ts';
 import { wallBehind } from '../../shared/furniture.ts';
@@ -15,12 +16,41 @@ import type { Selection } from './Plan.tsx';
 type Run = (tool: string, args: object) => Promise<any>;
 
 function FinishFields({ kind, value, onChange }: { kind: SurfaceKind; value: Finish; onChange: (f: Finish) => void }) {
-  const def = MATERIAL_BY_ID.get(value.material);
+  const def = MATERIAL_BY_ID.get(value.material), t = tilesOf(value), set = (tiles: Partial<Tiles>) => onChange({ ...value, tiles: { ...value.tiles, ...tiles } });
   return (
     <>
       <Select label="Material" value={value.material} options={MATERIALS.filter((m) => m.kinds.includes(kind)).map((m) => [m.id, m.name])} onChange={(material) => onChange({ material })} />
       {def?.tintable !== false && <Color label="Farbe" value={value.color ?? def?.color ?? '#ffffff'} onCommit={(color) => onChange({ ...value, color })} />}
-      {kind === 'floor' && <Num label="Verlegerichtung" value={value.rotation ?? 0} unit="°" digits={0} step={15} min={-360} max={360} onCommit={(rotation) => onChange({ ...value, rotation })} />}
+      {t && (
+        <>
+          <Num label="Fliesenbreite" value={round(t.width * 100, 2)} unit="cm" digits={1} step={0.5} min={1} max={300} onCommit={(v) => set({ width: round(v / 100, 5) })} />
+          <Num label={kind === 'floor' ? 'Fliesenlänge' : 'Fliesenhöhe'} value={round(t.height * 100, 2)} unit="cm" digits={1} step={0.5} min={1} max={300} onCommit={(v) => set({ height: round(v / 100, 5) })} />
+          <Select label="Verband" value={t.bond} options={[['grid', 'Kreuzfuge'], ['half', 'Halbverband'], ['third', 'Drittelverband']]} onChange={(bond) => set({ bond })} />
+          <Num label="Fugenbreite" value={round(t.joint * 1000, 2)} unit="mm" digits={1} step={0.5} min={0} max={30} onCommit={(v) => set({ joint: round(v / 1000, 5) })} />
+          <Color label="Fugenfarbe" value={t.jointColor} onCommit={(jointColor) => set({ jointColor })} />
+          <Select label="Glanz" value={t.gloss} options={[['matt', 'matt'], ['satin', 'seidenmatt'], ['gloss', 'glänzend']]} onChange={(gloss) => set({ gloss })} />
+        </>
+      )}
+      {(kind === 'floor' || t || def?.texture?.startsWith('boards')) && <Num label="Verlegerichtung" value={value.rotation ?? 0} unit="°" digits={0} step={15} min={-360} max={360} onCommit={(rotation) => onChange({ ...value, rotation })} />}
+    </>
+  );
+}
+
+/** Oberfläche einer Wand, auf Wunsch unten eine andere als oben. */
+function WallFinishFields({ value, onChange }: { value: WallFinish; onChange: (f: WallFinish) => void }) {
+  const { lower, ...upper } = value;
+  return (
+    <>
+      <Select label="Aufteilung" value={lower ? 'split' : 'whole'} options={[['whole', 'ungeteilt'], ['split', 'unten anders']]} onChange={(v) => onChange(v === 'split' ? { ...upper, lower: { height: 1.2, material: 'tile-plain' } } : upper)} />
+      {lower && <h4>Oben</h4>}
+      <FinishFields kind="wall" value={upper} onChange={(f) => onChange(lower ? { ...f, lower } : f)} />
+      {lower && (
+        <>
+          <h4>Unten</h4>
+          <Num label="Bis Höhe" value={lower.height} min={0.05} max={20} onCommit={(height) => onChange({ ...upper, lower: { ...lower, height } })} />
+          <FinishFields kind="wall" value={lower} onChange={(f) => onChange({ ...upper, lower: { ...f, height: lower.height } })} />
+        </>
+      )}
     </>
   );
 }
@@ -107,7 +137,7 @@ function RoomPanel({ room, catalog, run, onSelect, onScan }: { room: Room; catal
       </Section>
       <AddFurniture room={room} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Boden"><Photos room={room} surface="floor" title="Boden" /><FinishFields kind="floor" value={room.floor} onChange={(floor) => set({ floor })} /></Section>
-      <Section title="Wände"><FinishFields kind="wall" value={room.wallFinish} onChange={(wallFinish) => set({ wallFinish })} /></Section>
+      <Section title="Wände"><WallFinishFields value={room.wallFinish} onChange={(wallFinish) => set({ wallFinish })} /></Section>
       <Section title="Decke"><Photos room={room} surface="ceiling" title="Decke" /><FinishFields kind="ceiling" value={room.ceiling} onChange={(ceiling) => set({ ceiling })} /></Section>
       <Section title="Deckenlicht">
         <Select label="Zustand" value={room.lamp.on ? 'on' : 'off'} options={[['off', 'aus'], ['on', 'an']]} onChange={(v) => run('set_lamp', { room: room.id, on: v === 'on' })} />
@@ -133,7 +163,7 @@ function WallPanel({ project, catalog, room, wall, index, run, onSelect }: { pro
       <AddFurniture room={room} wall={wall.id} catalog={catalog} run={run} onSelect={onSelect} />
       <Section title="Oberfläche">
         <Select label="Diese Wand" value={wall.finish ? 'own' : 'room'} options={[['room', 'wie der Raum'], ['own', 'eigene']]} onChange={(v) => set({ finish: v === 'own' ? room.wallFinish : null })} />
-        {wall.finish && <FinishFields kind="wall" value={wall.finish} onChange={(finish) => set({ finish })} />}
+        {wall.finish && <WallFinishFields value={wall.finish} onChange={(finish) => set({ finish })} />}
       </Section>
       <Section title="Dachschräge">
         <Select label="Ab dieser Wand" value={slope ? 'on' : 'off'} options={[['off', 'keine'], ['on', 'Schräge']]} onChange={(v) => setSlope(v === 'on' ? { kneeHeight: 1, angle: 45 } : null)} />

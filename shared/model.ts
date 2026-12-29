@@ -8,18 +8,38 @@ import type { ParamValues } from './models.ts';
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 
+/** Format und Verlegung von Fliesen. */
+export interface Tiles {
+  /** Maße der einzelnen Fliese ohne Fuge. */
+  width: number;
+  height: number;
+  joint: number;
+  jointColor: string;
+  /** Kreuzfuge oder Versatz je Reihe um die Hälfte bzw. ein Drittel. */
+  bond: 'grid' | 'half' | 'third';
+  gloss: 'matt' | 'satin' | 'gloss';
+}
+
 export interface Finish {
   material: string;
   color?: string;
   /** Drehung des Musters in Grad (z. B. Verlegerichtung). */
   rotation?: number;
+  /** Nur bei Fliesen. Was fehlt, gibt das Material vor. */
+  tiles?: Partial<Tiles>;
+}
+
+/** Oberfläche einer Wand. Mit lower ist sie geteilt, z. B. unten Fliesen und oben Farbe. */
+export interface WallFinish extends Finish {
+  /** Unterer Teil vom Boden bis height. */
+  lower?: Finish & { height: number };
 }
 
 export interface Wall {
   id: string;
   thickness: number;
-  /** Überschreibt die Wandoberfläche des Raums, z. B. für eine Akzentwand. */
-  finish?: Finish;
+  /** Überschreibt die Wandoberfläche des Raums vollständig, z. B. für eine Akzentwand. */
+  finish?: WallFinish;
 }
 
 export type OpeningType = 'door' | 'window' | 'passage';
@@ -135,7 +155,7 @@ export interface Room {
   /** Fehlt ohne Fotos. */
   photos?: Photo[];
   floor: Finish;
-  wallFinish: Finish;
+  wallFinish: WallFinish;
   ceiling: Finish;
   skirting: { height: number; color: string } | null;
   lamp: Lamp;
